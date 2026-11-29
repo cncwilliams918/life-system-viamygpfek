@@ -20,7 +20,7 @@
 // this is the real fallback: fetch the version marker with cache explicitly disabled
 // (which IS reliably honored), and self-reload once if this page is stale.
 (function(){
-  var PAGE_VERSION='2026-11-29T19:27:31Z';
+  var PAGE_VERSION='2026-11-29T19:31:50Z';
   try{
     if(sessionStorage.getItem('lifesys_reloaded_for')===PAGE_VERSION)return;
     fetch('version.txt',{cache:'no-store'}).then(function(r){return r.text();}).then(function(v){
@@ -596,6 +596,8 @@ textarea{resize:vertical;min-height:52px}
 .shottot>:first-child{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--on-surface-faint)}
 .shottot>:last-child{font-size:12.5px;color:var(--on-surface);font-weight:500}
 .shotbusy{font-family:var(--label);font-size:12.5px;color:var(--on-surface-dim);padding:4px 0 2px}
+.shotmiss{font-family:var(--label);font-size:11.5px;color:var(--negative);margin-top:7px;line-height:1.5}
+.shotmiss:empty{display:none}
 /* two up, like the stat tiles on the brand board */
 .ftiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:4px}
 .frow{display:flex;flex-direction:column;align-items:flex-start;gap:7px;width:100%;text-align:left;
@@ -2743,9 +2745,13 @@ function shrinkImage(file,maxEdge){
 // breast, grilled" finds something, "Tuesday's chicken" does not.
 var PHOTO_PROMPT='Identify every distinct food in this photo of a meal.\n\n'
   +'For each one give:\n'
-  +'- name: a short generic name suited to searching a nutrition database, such '
-  +'as "chicken breast, grilled" or "white rice, cooked". Not a brand, and not a '
-  +'dish name like "chicken dinner".\n'
+  +'- query: two or three plain words to look the food up by, the way a nutrition '
+  +'database files it — "french fries", "chicken breast", "hamburger bun". No '
+  +'preparation and no qualifiers; those belong in the name, and they make the '
+  +'search miss.\n'
+  +'- name: what the food actually is, including how it was cooked — "french fries, '
+  +'baked from frozen", "chicken breast, grilled". Not a brand, and not a dish name '
+  +'like "chicken dinner".\n'
   +'- grams: your best estimate of the edible weight on the plate.\n\n'
   +'Break composite dishes into their main ingredients. Include cooking oil or '
   +'butter if the food looks cooked in it — it is easy to miss and it is a lot of '
@@ -2755,8 +2761,8 @@ var PHOTO_PROMPT='Identify every distinct food in this photo of a meal.\n\n'
 // gram figure — that gets caught on the way in instead.
 var PHOTO_SCHEMA={type:'object',additionalProperties:false,required:['items'],
   properties:{items:{type:'array',items:{type:'object',additionalProperties:false,
-    required:['name','grams'],
-    properties:{name:{type:'string'},grams:{type:'number'}}}}}};
+    required:['query','name','grams'],
+    properties:{query:{type:'string'},name:{type:'string'},grams:{type:'number'}}}}}};
 async function askVision(b64){
   var r=await fetch('https://api.anthropic.com/v1/messages',{
     method:'POST',
@@ -2784,7 +2790,8 @@ async function askVision(b64){
   var blk=(data.content||[]).filter(function(b){return b.type==='text';})[0];
   if(!blk)throw new Error('No answer came back for that photo.');
   var items=(JSON.parse(blk.text)||{}).items||[];
-  return items.filter(function(it){return it&&it.name&&num(it.grams)>0&&num(it.grams)<5000;});
+  return items.filter(function(it){
+    return it&&it.query&&it.name&&num(it.grams)>0&&num(it.grams)<5000;});
 }
 // The model answers in grams. A food record may be written per ml, or per item
 // with no weight on it at all, so the figure has to be converted into whatever
@@ -2895,7 +2902,7 @@ async function runPhotoFood(file){
     for(var i=0;i<items.length;i++){
       photoDraft.step='Looking up '+items[i].name+'…';render();
       var hits=[];
-      try{hits=await searchFoodDatabase(items[i].name);}catch(e){}
+      try{hits=await searchFoodDatabase(items[i].query);}catch(e){}
       if(run!==photoRun)return;
       rows.push({name:items[i].name,grams:Math.round(num(items[i].grams)),
         cands:weighableHits(hits)});
@@ -2952,6 +2959,12 @@ function pickPhotoFile(){
   };
   inp.click();
 }
+// "No match is better than a wrong one" only holds if you can see the match is
+// missing. A dropped food quietly shrinks the day, which is the one failure a
+// tracker must not have.
+function missText(n){
+  return n?(n+' food'+(n===1?'':'s')+' above '+(n===1?'is':'are')+' not in this total.'):'';
+}
 function macroLine(r){
   return Math.round(r.calories)+' cal · '+Math.round(r.protein)+'P · '
     +Math.round(r.carbs)+'C · '+Math.round(r.fat)+'F';
@@ -2986,6 +2999,7 @@ function photoDraftHtml(){
   return '<div class="fincard"><h3>From your photo</h3>'
     +'<div class="shotlist">'+photoDraft.items.map(shotRowHtml).join('')+'</div>'
     +'<div class="shottot"><span>Total</span><span id="shottot">'+macroLine(t)+'</span></div>'
+    +'<div class="shotmiss" id="shotmiss">'+missText(photoDraft.items.length-ok.length)+'</div>'
     +'<div class="gcheck">The amounts are a guess from the picture — correct them against what '
     +'you actually ate. The macros behind them come from the food database, not the photo.</div>'
     +(photoDraft.checked?''
@@ -3007,6 +3021,8 @@ function paintShotMacros(){
     if(el)el.textContent=r?macroLine(r):'—';
   });
   var tot=document.getElementById('shottot');if(tot)tot.textContent=macroLine(t);
+  var miss=document.getElementById('shotmiss');
+  if(miss)miss.textContent=missText(photoDraft.items.length-n);
   var lbl=document.getElementById('shotn');
   if(lbl)lbl.textContent='Log '+n+' food'+(n===1?'':'s');
   var btn=document.getElementById('shotlog');if(btn)btn.disabled=!n;
