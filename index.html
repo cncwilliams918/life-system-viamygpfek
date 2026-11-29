@@ -20,7 +20,7 @@
 // this is the real fallback: fetch the version marker with cache explicitly disabled
 // (which IS reliably honored), and self-reload once if this page is stale.
 (function(){
-  var PAGE_VERSION='2026-10-18T20:09:10Z';
+  var PAGE_VERSION='2026-11-29T18:25:18Z';
   try{
     if(sessionStorage.getItem('lifesys_reloaded_for')===PAGE_VERSION)return;
     fetch('version.txt',{cache:'no-store'}).then(function(r){return r.text();}).then(function(v){
@@ -578,6 +578,24 @@ textarea{resize:vertical;min-height:52px}
 .scanbtn2{flex:none;width:52px;border-radius:14px;background:var(--surface);color:var(--accent-2);display:flex;align-items:center;justify-content:center;padding:0}
 .scanbtn2:hover{background:var(--surface-2)}
 .scanbtn2 svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+/* what the camera came back with: a name, an amount you can correct, and what
+   that amount works out to */
+.shotlist{display:flex;flex-direction:column}
+.shotrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;align-items:center;
+  padding:11px 2px;border-top:1px solid var(--divider)}
+.shotrow:first-child{border-top:0}
+.shotname{font-size:13.5px;color:var(--on-surface);line-height:1.35;min-width:0;overflow-wrap:anywhere}
+.shotname small{display:block;font-family:var(--label);font-size:11px;color:var(--on-surface-faint);
+  margin-top:3px;line-height:1.45}
+.shotamt{display:flex;align-items:center;gap:5px;flex:none}
+.shotamt input{width:72px;text-align:right;font-size:13px;padding:7px 9px;border-radius:10px}
+.shotamt span{font-family:var(--label);font-size:11.5px;color:var(--on-surface-faint)}
+.shotmac{grid-column:1/-1;font-family:var(--label);font-size:11.5px;color:var(--on-surface-dim)}
+.shottot{display:flex;justify-content:space-between;align-items:baseline;gap:10px;
+  margin-top:12px;padding-top:11px;border-top:1px solid var(--divider);font-family:var(--label)}
+.shottot>:first-child{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--on-surface-faint)}
+.shottot>:last-child{font-size:12.5px;color:var(--on-surface);font-weight:500}
+.shotbusy{font-family:var(--label);font-size:12.5px;color:var(--on-surface-dim);padding:4px 0 2px}
 /* two up, like the stat tiles on the brand board */
 .ftiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:4px}
 .frow{display:flex;flex-direction:column;align-items:flex-start;gap:7px;width:100%;text-align:left;
@@ -807,6 +825,10 @@ function fixState(d){
   // in the source: USDA deactivates any key it finds in a public repo, and this
   // repo is public.
   if(d.settings.fdcKey===undefined)d.settings.fdcKey='';
+  // Anthropic key, for reading a photo of a plate. Same deal, with one extra
+  // edge: this one is billable, so it wants to be a key of its own with a
+  // spend limit set on it.
+  if(d.settings.aiKey===undefined)d.settings.aiKey='';
   // 0 means midnight — the old behaviour, so nobody's days move on upgrade
   if(d.settings.dayStart===undefined)d.settings.dayStart=0;
   return d;
@@ -1183,6 +1205,10 @@ function settingsHtml(){
     +'<div class="setrow"><div class="setlbl"><span>USDA food database key</span>'
     +'<small>Free from <a class="keylink" href="https://fdc.nal.usda.gov/api-key-signup/" target="_blank" rel="noopener">fdc.nal.usda.gov</a> — better search results. Stored only on this device.</small></div></div>'
     +'<input data-a="fdckey" placeholder="Paste your key" value="'+esc(s.fdcKey||'')+'" style="font-family:var(--label);font-size:12px">'
+    +'<div class="setrow"><div class="setlbl"><span>Anthropic API key</span>'
+    +'<small>Lets the camera read a plate of food. Billed to your own key, so make a '
+    +'separate one with a spend limit at <a class="keylink" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>. Stored only on this device.</small></div></div>'
+    +'<input data-a="aikey" placeholder="sk-ant-…" value="'+esc(s.aiKey||'')+'" style="font-family:var(--label);font-size:12px">'
     +data
     +'</div></div>';
 }
@@ -2089,6 +2115,10 @@ var ICON_UNLOCK='<rect x="4.8" y="10.3" width="14.4" height="9.4" rx="2.6"/><pat
 var ICON_SCAN='<path d="M4 9V6.6A2.6 2.6 0 0 1 6.6 4H9"/><path d="M15 4h2.4A2.6 2.6 0 0 1 20 6.6V9"/>'
   +'<path d="M20 15v2.4a2.6 2.6 0 0 1-2.6 2.6H15"/><path d="M9 20H6.6A2.6 2.6 0 0 1 4 17.4V15"/>'
   +'<path d="M9.2 9.3v5.4"/><path d="M12 9.3v5.4"/><path d="M14.8 9.3v5.4"/>';
+// The same camera without the bars inside it, because this one is pointed at the
+// food rather than at a label.
+var ICON_CAMERA='<path d="M4 9.4A2.6 2.6 0 0 1 6.6 6.8h1.5l1-1.7a1.4 1.4 0 0 1 1.2-.7h3.4a1.4 1.4 0 0 1 1.2.7l1 1.7h1.5A2.6 2.6 0 0 1 20 9.4v7A2.6 2.6 0 0 1 17.4 19H6.6A2.6 2.6 0 0 1 4 16.4z"/>'
+  +'<circle cx="12" cy="12.6" r="3.2"/>';
 function lockGlyph(locked){
   return '<svg class="lockico" viewBox="0 0 24 24">'+(locked?ICON_LOCK:ICON_UNLOCK)+'</svg>';
 }
@@ -2246,12 +2276,14 @@ function dbResultsHtml(){
     }).join('')+'</div>';
 }
 function foodPickerHtml(){
+  if(photoDraft)return photoDraftHtml();
   var keyed=!!(state.settings.fdcKey||'').trim();
   var note=keyed?'':'<div class="fdbnote">Searching Open Food Facts. For better results — USDA data, generic foods first — add a '
     +'<a class="keylink" href="https://fdc.nal.usda.gov/api-key-signup/" target="_blank" rel="noopener">free USDA key</a> in Settings.</div>';
   return '<div class="searchrow">'
     +'<input data-a="foodq" placeholder="Search foods…" value="'+esc(foodQuery)+'">'
-    +'<button type="button" class="scanbtn2" data-a="scanbarcode" aria-label="Scan a barcode"><svg viewBox="0 0 24 24">'+ICON_SCAN+'</svg></button></div>'
+    +'<button type="button" class="scanbtn2" data-a="scanbarcode" aria-label="Scan a barcode"><svg viewBox="0 0 24 24">'+ICON_SCAN+'</svg></button>'
+    +'<button type="button" class="scanbtn2" data-a="photofood" aria-label="Read a photo of your food"><svg viewBox="0 0 24 24">'+ICON_CAMERA+'</svg></button></div>'
     +note
     +'<div id="localfoods">'+localFoodsHtml()+'</div>'
     +'<div id="dbresults">'+dbResultsHtml()+'</div>'
@@ -2671,6 +2703,243 @@ async function runFoodDbSearch(){
   }
   foodDbBusy=false;refreshPicker();
 }
+// ── Photo → foods ────────────────────────────────────────────────────────────
+// The model names what's on the plate and says roughly how much of each thing
+// is there; the macros come from the same database everything else uses. The
+// split is deliberate — a vision model is good at "that's rice" and bad at
+// "rice is 1.3 cal a gram", and the second half is a lookup this app already
+// does well.
+//
+// So the only estimate here is the portion, and portion error is exactly the
+// error this app exists to remove. Nothing reaches the log on its own: it comes
+// back as a draft you correct, and it logs under a name that says where the
+// numbers came from.
+var photoDraft=null;   // null | {busy,step,error,items:[{name,grams,food}]}
+var photoRun=0;        // bumped to abandon a run that's still in flight
+function aiKey(){return (state.settings.aiKey||'').trim();}
+// An image costs ceil(w/28) × ceil(h/28) visual tokens, so an untouched 12MP
+// photo bills about eight times a 1024px one and tells the model nothing more
+// about what is on the plate.
+function shrinkImage(file,maxEdge){
+  return new Promise(function(res,rej){
+    var img=new Image(),url=URL.createObjectURL(file);
+    img.onload=function(){
+      URL.revokeObjectURL(url);
+      var s=Math.min(1,maxEdge/Math.max(img.width,img.height));
+      var c=document.createElement('canvas');
+      c.width=Math.max(1,Math.round(img.width*s));
+      c.height=Math.max(1,Math.round(img.height*s));
+      c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+      try{res(c.toDataURL('image/jpeg',0.82).split(',')[1]);}
+      catch(e){rej(new Error('Could not read that image.'));}
+    };
+    img.onerror=function(){URL.revokeObjectURL(url);rej(new Error('Could not read that image.'));};
+    img.src=url;
+  });
+}
+// Generic names, because they have to survive a database search: "chicken
+// breast, grilled" finds something, "Tuesday's chicken" does not.
+var PHOTO_PROMPT='Identify every distinct food in this photo of a meal.\n\n'
+  +'For each one give:\n'
+  +'- name: a short generic name suited to searching a nutrition database, such '
+  +'as "chicken breast, grilled" or "white rice, cooked". Not a brand, and not a '
+  +'dish name like "chicken dinner".\n'
+  +'- grams: your best estimate of the edible weight on the plate.\n\n'
+  +'Break composite dishes into their main ingredients. Include cooking oil or '
+  +'butter if the food looks cooked in it — it is easy to miss and it is a lot of '
+  +'calories. Leave out drinks unless they are clearly caloric. If you cannot '
+  +'tell what something is, leave it out rather than guess.';
+// Structured outputs reject numeric bounds, so nothing here stops a nonsense
+// gram figure — that gets caught on the way in instead.
+var PHOTO_SCHEMA={type:'object',additionalProperties:false,required:['items'],
+  properties:{items:{type:'array',items:{type:'object',additionalProperties:false,
+    required:['name','grams'],
+    properties:{name:{type:'string'},grams:{type:'number'}}}}}};
+async function askVision(b64){
+  var r=await fetch('https://api.anthropic.com/v1/messages',{
+    method:'POST',
+    headers:{'content-type':'application/json','x-api-key':aiKey(),
+      'anthropic-version':'2026-10-21',
+      // the API turns away browser-origin calls without this; it exists so that
+      // shipping a key to the client is a deliberate act and not an accident
+      'anthropic-dangerous-direct-browser-access':'true'},
+    body:JSON.stringify({model:'claude-opus-5-5',max_tokens:2000,
+      output_config:{format:{type:'json_schema',schema:PHOTO_SCHEMA}},
+      messages:[{role:'user',content:[
+        {type:'image',source:{type:'base64',media_type:'image/jpeg',data:b64}},
+        {type:'text',text:PHOTO_PROMPT}]}]})
+  });
+  if(!r.ok){
+    var body=await r.text(),msg='';
+    try{msg=(JSON.parse(body).error||{}).message||'';}catch(e){}
+    if(r.status===401)throw new Error('That API key was refused. Check it in Settings.');
+    if(r.status===429)throw new Error('Rate limited — give it a moment and try again.');
+    throw new Error(msg||('The request failed ('+r.status+').'));
+  }
+  var data=await r.json();
+  // a decline comes back 200 with nothing usable in it, so check before reading
+  if(data.stop_reason==='refusal')throw new Error('The model declined to read that image.');
+  var blk=(data.content||[]).filter(function(b){return b.type==='text';})[0];
+  if(!blk)throw new Error('No answer came back for that photo.');
+  var items=(JSON.parse(blk.text)||{}).items||[];
+  return items.filter(function(it){return it&&it.name&&num(it.grams)>0&&num(it.grams)<5000;});
+}
+// The model answers in grams. A food record may be written per ml, or per item
+// with no weight on it at all, so the figure has to be converted into whatever
+// that record measures before it means anything.
+function gramsToBase(f,g){
+  if(!f)return null;
+  var u=f.unit||'g';
+  if(u==='g')return g;
+  var c=convertUnit(g,'g',u,f.gPerMl);
+  return (c===null||c===undefined||isNaN(c))?null:c;
+}
+// Prefer a hit that can be read in grams. A record measured in "1 serving" with
+// no weight on it can't take a gram estimate, and quietly treating 150 g as 150
+// servings is the worst failure available here.
+function gramHit(hits){
+  for(var i=0;i<hits.length;i++){
+    var f=foodFromHit(hits[i]);
+    if(gramsToBase(f,100)!==null)return f;
+  }
+  return hits.length?foodFromHit(hits[0]):null;
+}
+function photoResolve(it){
+  if(!it||!it.food||!(num(it.grams)>0))return null;
+  var b=gramsToBase(it.food,num(it.grams));
+  return b===null?null:resolveFoodQty(it.food,b,1);
+}
+async function runPhotoFood(file){
+  var run=++photoRun;
+  photoDraft={busy:true,step:'Reading the photo…',error:'',items:[]};
+  render();
+  try{
+    var b64=await shrinkImage(file,1024);
+    if(run!==photoRun)return;
+    var items=await askVision(b64);
+    if(run!==photoRun)return;
+    if(!items.length){
+      photoDraft={busy:false,error:'Nothing recognisable as food in that photo.',items:[]};
+      render();return;
+    }
+    // one database search per food — the macros are the database's; only the
+    // amount came out of the picture
+    var out=[];
+    for(var i=0;i<items.length;i++){
+      photoDraft.step='Looking up '+items[i].name+'…';render();
+      var hits=[];
+      try{hits=await searchFoodDatabase(items[i].name);}catch(e){}
+      if(run!==photoRun)return;
+      out.push({name:items[i].name,grams:Math.round(num(items[i].grams)),food:gramHit(hits)});
+    }
+    photoDraft={busy:false,error:'',items:out};
+  }catch(e){
+    if(run!==photoRun)return;
+    photoDraft={busy:false,error:e.message||'That did not work.',items:[]};
+  }
+  render();
+}
+function pickPhotoFile(){
+  if(!aiKey()){
+    photoDraft={busy:false,items:[],
+      error:'Reading photos needs an Anthropic API key — add one in Settings.'};
+    render();return;
+  }
+  // built on the spot rather than left in the markup, so a render mid-upload
+  // can't pull the input out from under the file dialog
+  var inp=document.createElement('input');
+  inp.type='file';inp.accept='image/*';
+  inp.setAttribute('capture','environment');   // the back camera, on a phone
+  inp.style.display='none';
+  document.body.appendChild(inp);
+  inp.onchange=function(){
+    var f=inp.files&&inp.files[0];
+    if(inp.parentNode)inp.parentNode.removeChild(inp);
+    if(f)runPhotoFood(f);
+  };
+  inp.click();
+}
+function macroLine(r){
+  return Math.round(r.calories)+' cal · '+Math.round(r.protein)+'P · '
+    +Math.round(r.carbs)+'C · '+Math.round(r.fat)+'F';
+}
+function shotRowHtml(it,i){
+  var f=it.food,r=photoResolve(it);
+  if(!f)return '<div class="shotrow"><div class="shotname">'+esc(it.name)
+    +'<small>nothing in the database matched this — add it by hand</small></div></div>';
+  if(gramsToBase(f,100)===null)
+    return '<div class="shotrow"><div class="shotname">'+esc(f.name)
+      +'<small>this food isn’t measured by weight, so an estimate in grams can’t be used</small></div></div>';
+  return '<div class="shotrow"><div class="shotname">'+esc(f.name)+'</div>'
+    +'<div class="shotamt"><input type="number" step="any" min="0" inputmode="decimal" '
+      +'data-a="photoamt" data-i="'+i+'" value="'+esc(it.grams)+'"><span>g</span></div>'
+    +'<div class="shotmac" id="shotmac'+i+'">'+(r?macroLine(r):'—')+'</div></div>';
+}
+function photoDraftHtml(){
+  if(photoDraft.busy)
+    return '<div class="fincard"><h3>Reading your photo</h3>'
+      +'<div class="shotbusy">'+esc(photoDraft.step||'Working…')+'</div>'
+      +'<button type="button" class="blockaddbtn spaced" data-a="photoclose">Cancel</button></div>';
+  if(photoDraft.error)
+    return '<div class="fincard"><h3>Photo</h3>'
+      +'<div class="gcheck off">'+esc(photoDraft.error)+'</div>'
+      +'<button type="button" class="blockaddbtn spaced" data-a="photoclose">Back to search</button></div>';
+  var ok=photoDraft.items.filter(photoResolve);
+  var t={calories:0,protein:0,carbs:0,fat:0};
+  // add up the figures printed above it, not their unrounded originals, so the
+  // column and the total agree when you check them against each other
+  ok.forEach(function(it){var r=photoResolve(it);
+    ['calories','protein','carbs','fat'].forEach(function(k){t[k]+=Math.round(r[k]);});});
+  return '<div class="fincard"><h3>From your photo</h3>'
+    +'<div class="shotlist">'+photoDraft.items.map(shotRowHtml).join('')+'</div>'
+    +'<div class="shottot"><span>Total</span><span id="shottot">'+macroLine(t)+'</span></div>'
+    +'<div class="gcheck">The amounts are a guess from the picture — correct them against what '
+    +'you actually ate. The macros behind them come from the food database, not the photo.</div>'
+    +'<button type="button" class="blockaddbtn primary spaced" id="shotlog" data-a="photolog"'
+      +(ok.length?'':' disabled')+'>'+PLUS_ICON+'<span id="shotn">Log '+ok.length+' food'
+      +(ok.length===1?'':'s')+'</span></button>'
+    +'<button type="button" class="blockaddbtn" data-a="photoclose">Discard</button></div>';
+}
+// The figures follow the amounts without rebuilding the inputs — a render would
+// take the focus out of the box being typed in.
+function paintShotMacros(){
+  if(!photoDraft||!photoDraft.items)return;
+  var t={calories:0,protein:0,carbs:0,fat:0},n=0;
+  photoDraft.items.forEach(function(it,i){
+    var r=photoResolve(it),el=document.getElementById('shotmac'+i);
+    if(r){n++;['calories','protein','carbs','fat'].forEach(function(k){t[k]+=Math.round(r[k]);});}
+    if(el)el.textContent=r?macroLine(r):'—';
+  });
+  var tot=document.getElementById('shottot');if(tot)tot.textContent=macroLine(t);
+  var lbl=document.getElementById('shotn');
+  if(lbl)lbl.textContent='Log '+n+' food'+(n===1?'':'s');
+  var btn=document.getElementById('shotlog');if(btn)btn.disabled=!n;
+}
+function logPhotoDraft(){
+  var gid=uid(),any=false;
+  (photoDraft&&photoDraft.items||[]).forEach(function(it){
+    var r=photoResolve(it);if(!r)return;
+    var f=it.food;
+    // the matched food joins your library the way a logged search hit does, so
+    // it's in your recents next time and the row stays tappable to edit
+    state.health.foods=state.health.foods||[];
+    if(!fFood(f.id))state.health.foods.push(f);
+    f.lastUsed=Date.now();
+    state.health.log=state.health.log||[];
+    state.health.log.push({id:uid(),at:Date.now(),date:addTarget,gid:gid,
+      meal:'Photo — estimated',foodId:f.id,name:f.name,est:true,
+      qty:Math.round(gramsToBase(f,num(it.grams))*100)/100,unit:f.unit||'g',
+      calories:Math.round(r.calories),protein:Math.round(r.protein*10)/10,
+      carbs:Math.round(r.carbs*10)/10,fat:Math.round(r.fat*10)/10});
+    any=true;
+  });
+  photoRun++;photoDraft=null;
+  if(any){
+    syncMacros(addTarget);
+    if(addTarget===todayStr())bumpBars=true;else closeDayAdd();
+  }
+  save();render();
+}
 // A scan is a decision, not a browse: you held a physical thing up to the
 // camera. So it lands on that food's page ready to use, the same place tapping
 // a search result lands, rather than on a form asking you to confirm what the
@@ -2706,6 +2975,11 @@ function loadScannerScript(){
   scannerScriptPromise=new Promise(function(resolve,reject){
     var s=document.createElement('script');
     s.src='https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js';
+    // Pinned by hash. This script runs in the same origin as your API keys, so
+    // a CDN that served something other than this exact file could read them —
+    // with the hash on, the browser refuses to run anything else.
+    s.integrity='sha384-c9d8RFSL+u3exBOJ4Yp3HUJXS4znl9f+z66d1y54ig+ea249SpqR+w1wyvXz/lk+';
+    s.crossOrigin='anonymous';
     s.onload=function(){resolve();};
     s.onerror=function(){scannerScriptPromise=null;reject(new Error('scanner script failed to load'));};
     document.head.appendChild(s);
@@ -3846,6 +4120,9 @@ app.addEventListener('click',function(e){
   else if(a==='closefoodadd'){foodAddOpen=false;pendingFood=null;resetFoodDb();render();}
   else if(a==='foodadd'){addFood();}
   else if(a==='scanbarcode'){openScanner();}
+  else if(a==='photofood'){pickPhotoFile();}
+  else if(a==='photoclose'){photoRun++;photoDraft=null;render();}
+  else if(a==='photolog'){logPhotoDraft();}
   else if(a==='foodmode'){
     var fmd=fFood(t.dataset.id);
     // the number typed under the old mode means something different under the new one
@@ -3910,6 +4187,12 @@ app.addEventListener('input',function(e){var t=e.target,a=t.dataset&&t.dataset.a
   if(a==='mealmult'){var mm=fMeal(t.dataset.id);if(mm){mm.mult=t.value===''?'':parseFloat(t.value);save();refreshMeal(mm.id);}return;}
   if(a==='mealwant'){var mw=fMeal(t.dataset.id);if(mw){mw.wantAmt=t.value;applyMealWant(mw);save();refreshMeal(mw.id);}return;}
   if(a==='fdckey'){state.settings.fdcKey=t.value.trim();save();return;}
+  if(a==='aikey'){state.settings.aiKey=t.value.trim();save();return;}
+  if(a==='photoamt'){
+    var pit=photoDraft&&photoDraft.items[parseInt(t.dataset.i,10)];
+    if(pit){pit.grams=t.value;paintShotMacros();}
+    return;
+  }
   if(a==='calctarget'){
     calcTargets[t.dataset.k]=t.value===''?'':parseFloat(t.value);
     calcMode='';refreshCalc();return;
