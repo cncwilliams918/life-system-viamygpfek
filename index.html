@@ -20,7 +20,7 @@
 // this is the real fallback: fetch the version marker with cache explicitly disabled
 // (which IS reliably honored), and self-reload once if this page is stale.
 (function(){
-  var PAGE_VERSION='2026-11-29T19:52:01Z';
+  var PAGE_VERSION='2026-11-29T22:14:02Z';
   try{
     if(sessionStorage.getItem('lifesys_reloaded_for')===PAGE_VERSION)return;
     fetch('version.txt',{cache:'no-store'}).then(function(r){return r.text();}).then(function(v){
@@ -140,6 +140,23 @@ textarea{resize:vertical;min-height:52px}
 .settingshead h3{font-size:18px;font-weight:600;color:var(--on-surface)}
 .settingsclose{width:32px;height:32px;border-radius:10px;color:var(--on-surface-faint);font-size:18px;display:flex;align-items:center;justify-content:center;flex:none}
 .settingsclose:hover{background:var(--surface-2);color:var(--on-surface)}
+/* ── hit areas for the × ──
+   Every × in this app was the size of the glyph that drew it: 9px across for a
+   meal, 16px for a log row, 32px at the most generous. A finger is nearer 45px,
+   so these were buttons you aimed at and missed, repeatedly.
+   The fix is an invisible pad centred on each one rather than a bigger glyph,
+   because the glyphs are the right size to look at — it is only the reaching
+   that was wrong. Nothing moves by a pixel; the targets just stop being tiny.
+   Width is the one that matters, since every × sits in a column 16–18px wide.
+   Height stops short of a full row so that two × stacked in the same column
+   barely overlap — and where they do, every one of these asks before it
+   deletes anything. */
+.settingsclose,.fsdel,.midel,.mldel,.hdel,.scanhead button{position:relative}
+.settingsclose::after,.fsdel::after,.midel::after,.mldel::after,.hdel::after,
+.scanhead button::after{content:'';position:absolute;top:50%;left:50%;
+  width:44px;height:38px;transform:translate(-50%,-50%)}
+/* the sheet headers have the room, so this one gets the full square */
+.settingsclose::after{width:46px;height:46px}
 .settingsnote{font-size:12.5px;color:var(--on-surface-faint);margin-bottom:16px;line-height:1.5}
 .setrow{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 0}
 .setrow+.setrow{border-top:none}
@@ -306,6 +323,34 @@ textarea{resize:vertical;min-height:52px}
 .scanhead button:hover{color:var(--negative)}
 #reader{border-radius:16px;overflow:hidden;background:#000}
 .scanhint{font-family:var(--label);font-size:12px;color:var(--on-surface-dim);margin-top:10px;text-align:center}
+/* ── the camera ──
+   The app's own, so that "choose a photo instead" can be a button on the camera
+   screen instead of a sheet standing in front of it. Above the scanner and the
+   settings sheet at 999: while it is up it is the only thing on screen. */
+.camoverlay{position:fixed;inset:0;background:#0c0c0c;z-index:1000}
+/* contain, not cover. The whole frame is what gets sent, so the whole frame is
+   what you have to be able to see while you aim — a preview cropped to fill the
+   screen would quietly include food you had framed out. */
+.camvideo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#0c0c0c}
+.camhint{position:absolute;left:0;right:0;top:0;text-align:center;
+  padding:calc(18px + env(safe-area-inset-top)) 22px 22px;
+  font-family:var(--label);font-size:12.5px;line-height:1.45;color:rgba(255,255,255,.85);
+  background:linear-gradient(rgba(0,0,0,.6),rgba(0,0,0,0))}
+.camhint.bad{color:#ffb3a3}
+.cambar{position:absolute;left:0;right:0;bottom:0;display:grid;
+  grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;
+  padding:26px 24px calc(28px + env(safe-area-inset-bottom));
+  background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.65))}
+.camshoot{justify-self:center;width:72px;height:72px;border-radius:50%;background:#fff;
+  box-shadow:0 0 0 4px rgba(255,255,255,.3)}
+.camshoot:disabled{background:rgba(255,255,255,.3);box-shadow:0 0 0 4px rgba(255,255,255,.12)}
+.cambtn{display:flex;flex-direction:column;align-items:center;gap:6px;width:auto;
+  background:none;box-shadow:none;color:rgba(255,255,255,.85);font-family:var(--label);
+  font-size:10px;letter-spacing:.1em;text-transform:uppercase}
+#camlib{justify-self:start}
+#camx{justify-self:end}
+.cambtn svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:1.7;
+  stroke-linecap:round;stroke-linejoin:round}
 .fdbsearchrow{display:flex;gap:6px;margin-bottom:9px}
 .fdbsearchrow input{flex:1;font-size:13px}
 .fdbsearchrow button{font-family:var(--label);font-size:12px;background:var(--accent);border-radius:12px;padding:0 14px;color:var(--on-accent);font-weight:600;white-space:nowrap;flex:none;width:auto}
@@ -2773,6 +2818,10 @@ function aiKey(){return (state.settings.aiKey||'').trim();}
 // An image costs ceil(w/28) × ceil(h/28) visual tokens, so an untouched 12MP
 // photo bills about eight times a 1024px one and tells the model nothing more
 // about what is on the plate.
+// Both ways into the pipeline — the camera and the library — have to size the
+// image the same way, or the same plate costs a different amount depending on
+// which one it came in through.
+var PHOTO_EDGE=1024,PHOTO_Q=0.82;
 function shrinkImage(file,maxEdge){
   return new Promise(function(res,rej){
     var img=new Image(),url=URL.createObjectURL(file);
@@ -2783,7 +2832,7 @@ function shrinkImage(file,maxEdge){
       c.width=Math.max(1,Math.round(img.width*s));
       c.height=Math.max(1,Math.round(img.height*s));
       c.getContext('2d').drawImage(img,0,0,c.width,c.height);
-      try{res(c.toDataURL('image/jpeg',0.82).split(',')[1]);}
+      try{res(c.toDataURL('image/jpeg',PHOTO_Q).split(',')[1]);}
       catch(e){rej(new Error('Could not read that image.'));}
     };
     img.onerror=function(){URL.revokeObjectURL(url);
@@ -3009,12 +3058,15 @@ function photoResolve(it){
   var b=gramsToBase(it.food,num(it.grams));
   return b===null?null:resolveFoodQty(it.food,b,1);
 }
-async function runPhotoFood(file){
+// `src` is either a File out of the library or a base64 frame off the camera —
+// the camera has already drawn into a canvas at the right size, so there is
+// nothing left for shrinkImage to do to it.
+async function runPhotoFood(src){
   var run=++photoRun;shotOpen=null;
   photoDraft={busy:true,step:'Reading the photo…',error:'',items:[]};
   render();
   try{
-    var b64=await shrinkImage(file,1024);
+    var b64=(typeof src==='string')?src:await shrinkImage(src,PHOTO_EDGE);
     if(run!==photoRun)return;
     var items=await askVision(b64);
     aiUse().photos++;save();
@@ -3064,29 +3116,172 @@ function photoEnterDayAdd(){
   viewDate=todayStr();addTarget=todayStr();
   dayAddOpen=true;dayAddFrom='add';pickerFor='log';openItem=null;page='log';
 }
+// Both ways in need a key before they are worth starting, and the message has
+// to land somewhere the user is looking — which means the day-add sheet.
+function photoNoKey(){
+  if(aiKey())return false;
+  photoEnterDayAdd();
+  photoDraft={busy:false,items:[],
+    error:'Reading photos needs an Anthropic API key — add one in Settings.'};
+  window.scrollTo(0,0);render();return true;
+}
+// The library, reached from the camera screen rather than instead of it. Still
+// no `capture` attribute — that attribute is what forces the camera and hides
+// the album, and opening the camera is now this app's own job.
 function pickPhotoFile(){
-  if(!aiKey()){
-    photoEnterDayAdd();
-    photoDraft={busy:false,items:[],
-      error:'Reading photos needs an Anthropic API key — add one in Settings.'};
-    window.scrollTo(0,0);render();return;
-  }
+  if(photoNoKey())return;
   // built on the spot rather than left in the markup, so a render mid-upload
   // can't pull the input out from under the file dialog
   var inp=document.createElement('input');
   inp.type='file';inp.accept='image/*';
-  // deliberately no `capture` attribute: it would force the camera and hide the
-  // photo library, and plenty of plates get photographed before you log them
   inp.style.display='none';
   document.body.appendChild(inp);
   inp.onchange=function(){
     var f=inp.files&&inp.files[0];
     if(inp.parentNode)inp.parentNode.removeChild(inp);
     if(!f)return;                 // backing out of the file dialog changes nothing
+    closeCam();
     photoEnterDayAdd();window.scrollTo(0,0);
     runPhotoFood(f);
   };
   inp.click();
+}
+// ── The camera ───────────────────────────────────────────────────────────────
+// Tapping Photo used to hand the whole job to the OS file picker, which answers
+// with a sheet — Take Photo, Photo Library, Choose File — that has to be read
+// and dismissed before the camera even opens. But a plate gets photographed as
+// it arrives; the camera is the common case and the library is the exception.
+// So the camera opens straight away, and the library is one button on the
+// camera screen rather than a question asked before it.
+//
+// Which means this is our own camera rather than the system one. The overlay is
+// built into the DOM directly instead of through render(), the way the scanner's
+// is: a repaint mid-stream would replace the video element and drop the stream
+// with it.
+var camStream=null;
+function stopTracks(st){
+  try{st.getTracks().forEach(function(t){t.stop();});}catch(e){}
+}
+// A stopped track keeps its object, so "do we have a stream" has to ask the
+// track, not the variable. iOS ends the track when another app takes the camera.
+function camLive(){
+  if(!camStream)return false;
+  var t=camStream.getVideoTracks()[0];
+  return !!(t&&t.readyState==='live');
+}
+function camStop(){
+  if(camStream){stopTracks(camStream);camStream=null;}
+}
+function camFail(msg){
+  camStop();
+  var h=document.getElementById('camhint'),sh=document.getElementById('camshoot');
+  if(h){h.textContent=msg;h.className='camhint bad';}
+  // take the shutter away rather than greying it out. With no camera the only
+  // thing left to do is the library, and a dead button in the middle of the
+  // screen is louder than the live one beside it.
+  if(sh)sh.style.display='none';
+}
+function camStart(){
+  var v=document.getElementById('camvideo');
+  if(!v)return;
+  var md=navigator.mediaDevices;
+  if(!md||!md.getUserMedia){
+    camFail('This browser won’t let the page use a camera. Pick a photo instead.');return;
+  }
+  // the back camera on a phone; `ideal` rather than `exact` so a laptop with one
+  // webcam gets that webcam instead of an error
+  md.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920}},audio:false})
+    .then(function(st){
+      // the overlay can be gone by the time permission comes back, and a stream
+      // nobody holds keeps the camera light on
+      if(!document.getElementById('camoverlay')){stopTracks(st);return;}
+      camStop();camStream=st;
+      var vv=document.getElementById('camvideo');
+      if(!vv){camStop();return;}
+      vv.srcObject=st;
+      var p=vv.play();if(p&&p.catch)p.catch(function(){});
+    })
+    .catch(function(err){
+      camFail((err&&err.name==='NotAllowedError')
+        ?'Camera permission is off for this site. Turn it back on, or pick a photo instead.'
+        :'No camera here. Pick a photo from your library instead.');
+    });
+}
+// Opening the library hands the camera to another app, and iOS ends the track
+// when that happens — so coming back to a dead preview is the normal case, not
+// an error. Reacquire on the way back in.
+function camWake(){
+  if(document.visibilityState!=='visible')return;
+  if(!document.getElementById('camoverlay'))return;
+  var v=document.getElementById('camvideo');
+  if(camLive()&&v&&!v.paused)return;
+  camStart();
+}
+function camKey(e){if(e.key==='Escape')closeCam();}
+function closeCam(){
+  camStop();
+  document.removeEventListener('visibilitychange',camWake);
+  document.removeEventListener('keydown',camKey);
+  var o=document.getElementById('camoverlay');
+  if(o&&o.parentNode)o.parentNode.removeChild(o);
+}
+// The preview is object-fit:contain, letterboxed rather than filled, because
+// the frame that gets sent is the whole frame. Cropping the preview to look
+// tidier would mean sending food you had deliberately framed out.
+var ICON_LIBRARY='<rect x="3.6" y="4.9" width="16.8" height="14.2" rx="3"/>'
+  +'<circle cx="8.9" cy="9.9" r="1.5"/>'
+  +'<path d="M4 16.6l4.1-3.5a1.8 1.8 0 0 1 2.4.1l3.2 3"/>'
+  +'<path d="M13.3 15.3l1.9-1.7a1.8 1.8 0 0 1 2.3 0l2.9 2.5"/>';
+var ICON_X='<path d="M6.5 6.5l11 11"/><path d="M17.5 6.5l-11 11"/>';
+function camBtn(id,icon,label){
+  return '<button type="button" class="cambtn" id="'+id+'">'
+    +'<svg viewBox="0 0 24 24">'+icon+'</svg><span>'+label+'</span></button>';
+}
+function openCam(){
+  if(photoNoKey())return;
+  if(document.getElementById('camoverlay'))return;
+  var o=document.createElement('div');
+  o.id='camoverlay';o.className='camoverlay';
+  o.innerHTML='<video id="camvideo" class="camvideo" autoplay playsinline muted></video>'
+    +'<div class="camhint" id="camhint">Starting the camera…</div>'
+    +'<div class="cambar">'
+    +camBtn('camlib',ICON_LIBRARY,'Library')
+    +'<button type="button" class="camshoot" id="camshoot" aria-label="Take the photo" disabled></button>'
+    +camBtn('camx',ICON_X,'Cancel')
+    +'</div>';
+  document.body.appendChild(o);
+  document.getElementById('camx').addEventListener('click',closeCam);
+  document.getElementById('camshoot').addEventListener('click',camShoot);
+  // the camera stays open behind the library sheet, so backing out of the sheet
+  // comes back here rather than to nothing
+  document.getElementById('camlib').addEventListener('click',function(){pickPhotoFile();});
+  var v=document.getElementById('camvideo');
+  v.addEventListener('loadedmetadata',function(){
+    var h=document.getElementById('camhint'),sh=document.getElementById('camshoot');
+    if(h&&h.className!=='camhint bad')h.textContent='Fill the frame with the plate.';
+    if(sh)sh.disabled=false;
+  });
+  document.addEventListener('visibilitychange',camWake);
+  document.addEventListener('keydown',camKey);
+  camStart();
+}
+function camShoot(){
+  var v=document.getElementById('camvideo');
+  if(!v||!v.videoWidth)return;
+  var s=Math.min(1,PHOTO_EDGE/Math.max(v.videoWidth,v.videoHeight));
+  var c=document.createElement('canvas');
+  c.width=Math.max(1,Math.round(v.videoWidth*s));
+  c.height=Math.max(1,Math.round(v.videoHeight*s));
+  c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+  var b64='';
+  try{b64=c.toDataURL('image/jpeg',PHOTO_Q).split(',')[1];}catch(e){}
+  closeCam();
+  photoEnterDayAdd();window.scrollTo(0,0);
+  if(!b64){
+    photoDraft={busy:false,items:[],error:'That frame couldn’t be read. Try again.'};
+    render();return;
+  }
+  runPhotoFood(b64);
 }
 // "No match is better than a wrong one" only holds if you can see the match is
 // missing. A dropped food quietly shrinks the day, which is the one failure a
@@ -4199,7 +4394,7 @@ app.addEventListener('click',function(e){
     dayAddOpen=true;dayAddFrom='add';pickerFor='log';openItem=null;page='log';
     window.scrollTo(0,0);render();return;
   }
-  if(a==='addphoto'){pickPhotoFile();return;}
+  if(a==='addphoto'){openCam();return;}
   if(a==='addweight'){addView='weight';window.scrollTo(0,0);render();return;}
   if(a==='addmenu'){addView='menu';window.scrollTo(0,0);render();return;}
   // opening and leaving both clear the range, so the page always starts on the
