@@ -20,7 +20,7 @@
 // this is the real fallback: fetch the version marker with cache explicitly disabled
 // (which IS reliably honored), and self-reload once if this page is stale.
 (function(){
-  var PAGE_VERSION='2026-11-29T19:41:34Z';
+  var PAGE_VERSION='2026-11-29T19:52:01Z';
   try{
     if(sessionStorage.getItem('lifesys_reloaded_for')===PAGE_VERSION)return;
     fetch('version.txt',{cache:'no-store'}).then(function(r){return r.text();}).then(function(v){
@@ -625,6 +625,23 @@ textarea{resize:vertical;min-height:52px}
 .shottot>:first-child{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--on-surface-faint)}
 .shottot>:last-child{font-size:12.5px;color:var(--on-surface);font-weight:500}
 .shotbusy{font-family:var(--label);font-size:12.5px;color:var(--on-surface-dim);padding:4px 0 2px}
+/* the spend meter — a reckoning, not a reading, so it says what it counted */
+.aimeter{margin-top:2px}
+.aibar{height:7px;border-radius:999px;background:var(--surface-3);overflow:hidden;margin:2px 0 8px}
+.aibar span{display:block;height:100%;border-radius:999px;background:var(--positive);transition:width .25s}
+.aibar.low span{background:var(--negative)}
+.airow{display:flex;justify-content:space-between;gap:10px;font-family:var(--label);font-size:12.5px;color:var(--on-surface)}
+.airow>:last-child{color:var(--on-surface-faint)}
+.aistat{display:flex;flex-wrap:wrap;gap:3px 12px;font-family:var(--label);font-size:11px;
+  color:var(--on-surface-faint);margin-top:7px}
+.aictl{display:flex;align-items:center;gap:10px;margin-top:12px}
+.aictl label{display:flex;align-items:center;gap:7px;flex:1;min-width:0;
+  font-family:var(--label);font-size:11.5px;color:var(--on-surface-dim)}
+.aictl input{width:86px;font-family:var(--label);font-size:12.5px;padding:7px 9px;
+  border-radius:10px;text-align:right}
+.aictl button{flex:none;width:auto;font-family:var(--label);font-size:11px;padding:7px 12px;
+  border-radius:10px;background:var(--surface-2);color:var(--on-surface-dim)}
+.aictl button:hover{background:var(--accent-wash)}
 .shotmiss{font-family:var(--label);font-size:11.5px;color:var(--negative);margin-top:7px;line-height:1.5}
 .shotmiss:empty{display:none}
 /* two up, like the stat tiles on the brand board */
@@ -860,6 +877,8 @@ function fixState(d){
   // edge: this one is billable, so it wants to be a key of its own with a
   // spend limit set on it.
   if(d.settings.aiKey===undefined)d.settings.aiKey='';
+  if(!d.settings.aiUse)d.settings.aiUse={photos:0,inTok:0,outTok:0};
+  if(d.settings.aiTopup===undefined)d.settings.aiTopup='';
   // 0 means midnight — the old behaviour, so nobody's days move on upgrade
   if(d.settings.dayStart===undefined)d.settings.dayStart=0;
   return d;
@@ -1240,6 +1259,7 @@ function settingsHtml(){
     +'<small>Lets the camera read a plate of food. Billed to your own key, so make a '
     +'separate one with a spend limit at <a class="keylink" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>. Stored only on this device.</small></div></div>'
     +'<input data-a="aikey" placeholder="sk-ant-…" value="'+esc(s.aiKey||'')+'" style="font-family:var(--label);font-size:12px">'
+    +aiMeterHtml(s)
     +data
     +'</div></div>';
 }
@@ -2815,6 +2835,7 @@ async function askVision(b64){
     throw new Error(msg||('The request failed ('+r.status+').'));
   }
   var data=await r.json();
+  recordUse(data.usage);
   // a decline comes back 200 with nothing usable in it, so check before reading
   if(data.stop_reason==='refusal')throw new Error('The model declined to read that image.');
   var blk=(data.content||[]).filter(function(b){return b.type==='text';})[0];
@@ -2909,6 +2930,7 @@ async function pickMatches(rows){
   });
   if(!r.ok)throw new Error('match step failed ('+r.status+')');
   var data=await r.json();
+  recordUse(data.usage);
   if(data.stop_reason==='refusal')throw new Error('match step declined');
   var blk=(data.content||[]).filter(function(b){return b.type==='text';})[0];
   if(!blk)throw new Error('match step returned nothing');
@@ -2920,6 +2942,67 @@ async function pickMatches(rows){
     if(i>=0&&i<rows.length&&!isNaN(c))m[i]={choice:c,conf:normConf(p.confidence)};
   });
   return m;
+}
+// ── What the camera has cost ─────────────────────────────────────────────────
+// There is no API that reports a key's remaining balance. The nearest thing is
+// the organisation cost report, which needs an admin key — a credential that
+// can mint and revoke API keys, and has no business sitting in a browser next
+// to a CDN script. So the balance isn't fetched, it's reckoned: every response
+// says how many tokens it used, and that is multiplied out at list price and
+// subtracted from whatever you say you put on the key.
+//
+// Claude Opus 5.5, $4 and $20 per million tokens in and out (list, Nov 2026).
+// Both numbers are here rather than buried in the sum, because a price change
+// should be a one-line edit.
+var AI_IN_PER_TOK=4/1e6,AI_OUT_PER_TOK=20/1e6;
+function aiUse(){
+  var s=state.settings;
+  if(!s.aiUse)s.aiUse={photos:0,inTok:0,outTok:0};
+  return s.aiUse;
+}
+function aiSpent(){var a=aiUse();return a.inTok*AI_IN_PER_TOK+a.outTok*AI_OUT_PER_TOK;}
+// cache fields are always zero here — nothing in this app re-sends a prefix —
+// but they're counted anyway so the figure stays right if that ever changes
+function recordUse(u){
+  if(!u)return;
+  var a=aiUse();
+  a.inTok+=num(u.input_tokens)+num(u.cache_creation_input_tokens)+num(u.cache_read_input_tokens);
+  a.outTok+=num(u.output_tokens);
+}
+function money(v){return '$'+(v>0?v:0).toFixed(2);}
+function fmtTok(n){
+  n=num(n);
+  if(n>=1e6)return (n/1e6).toFixed(2)+'M';
+  return n>=1000?Math.round(n/1000)+'k':String(Math.round(n));
+}
+function aiMeterBody(){
+  var a=aiUse(),spent=aiSpent(),top=num(state.settings.aiTopup);
+  var left=top-spent,pct=top>0?Math.max(0,Math.min(100,left/top*100)):0;
+  var bar=top>0
+    ?'<div class="aibar'+(left<top*0.15?' low':'')+'"><span style="width:'+pct.toFixed(1)+'%"></span></div>'
+      +'<div class="airow"><span>'+money(left)+' left</span><span>of '+money(top)+'</span></div>'
+    :'<div class="airow"><span>'+money(spent)+' spent so far</span><span>no top-up recorded</span></div>';
+  return bar
+    +'<div class="aistat"><span>'+a.photos+' photo'+(a.photos===1?'':'s')+' read</span>'
+    +'<span>'+fmtTok(a.inTok)+' in · '+fmtTok(a.outTok)+' out</span>'
+    +(top>0?'<span>'+money(spent)+' spent</span>':'')+'</div>';
+}
+function aiMeterHtml(s){
+  return '<div class="setrow"><div class="setlbl"><span>What the camera has cost</span>'
+    +'<small>Added up from the tokens each request actually used, at Opus 5.5 list prices. '
+    +'Anthropic publishes no way to read a key’s balance, so type what you topped up with '
+    +'and this counts down from it. The real figure is on your '
+    +'<a class="keylink" href="https://console.anthropic.com/settings/billing" target="_blank" rel="noopener">Console billing page</a>.'
+    +'</small></div></div>'
+    +'<div class="aimeter" id="aimeter">'+aiMeterBody()+'</div>'
+    +'<div class="aictl"><label>Topped up with $<input type="number" step="0.01" min="0" '
+      +'inputmode="decimal" data-a="aitopup" value="'+esc(s.aiTopup===undefined?'':s.aiTopup)+'"></label>'
+    +'<button type="button" data-a="aireset">Start over</button></div>';
+}
+// repaint the bar without rebuilding the box being typed into
+function paintAiMeter(){
+  var el=document.getElementById('aimeter');
+  if(el)el.innerHTML=aiMeterBody();
 }
 function photoResolve(it){
   if(!it||!it.food||!(num(it.grams)>0))return null;
@@ -2934,6 +3017,7 @@ async function runPhotoFood(file){
     var b64=await shrinkImage(file,1024);
     if(run!==photoRun)return;
     var items=await askVision(b64);
+    aiUse().photos++;save();
     if(run!==photoRun)return;
     if(!items.length){
       photoDraft={busy:false,error:'Nothing recognisable as food in that photo.',items:[]};
@@ -2971,7 +3055,7 @@ async function runPhotoFood(file){
     if(run!==photoRun)return;
     photoDraft={busy:false,error:e.message||'That did not work.',items:[]};
   }
-  render();
+  save();render();   // the tokens were spent whether or not the draft arrived
 }
 // The draft shows inside the day-add overlay, so a photo started from the Add
 // menu has to open that overlay before the draft has anywhere to appear.
@@ -4309,6 +4393,9 @@ app.addEventListener('click',function(e){
     if(pit&&pit.cands[pj]){pit.food=pit.cands[pj];pit.conf='';}
     shotOpen=null;render();
   }
+  else if(a==='aireset'){
+    state.settings.aiUse={photos:0,inTok:0,outTok:0};save();render();
+  }
   else if(a==='photoclose'){
     photoRun++;photoDraft=null;
     // you came here from the Add menu, so backing out goes there rather than
@@ -4382,6 +4469,10 @@ app.addEventListener('input',function(e){var t=e.target,a=t.dataset&&t.dataset.a
   if(a==='mealwant'){var mw=fMeal(t.dataset.id);if(mw){mw.wantAmt=t.value;applyMealWant(mw);save();refreshMeal(mw.id);}return;}
   if(a==='fdckey'){state.settings.fdcKey=t.value.trim();save();return;}
   if(a==='aikey'){state.settings.aiKey=t.value.trim();save();return;}
+  if(a==='aitopup'){
+    state.settings.aiTopup=t.value===''?'':parseFloat(t.value);
+    save();paintAiMeter();return;   // a render would drop focus mid-type
+  }
   if(a==='photoamt'){
     var pit=photoDraft&&photoDraft.items[parseInt(t.dataset.i,10)];
     if(pit){pit.grams=t.value;paintShotMacros();}
