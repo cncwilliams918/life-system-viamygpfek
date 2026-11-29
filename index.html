@@ -20,7 +20,7 @@
 // this is the real fallback: fetch the version marker with cache explicitly disabled
 // (which IS reliably honored), and self-reload once if this page is stale.
 (function(){
-  var PAGE_VERSION='2026-11-29T19:31:50Z';
+  var PAGE_VERSION='2026-11-29T19:39:48Z';
   try{
     if(sessionStorage.getItem('lifesys_reloaded_for')===PAGE_VERSION)return;
     fetch('version.txt',{cache:'no-store'}).then(function(r){return r.text();}).then(function(v){
@@ -590,7 +590,34 @@ textarea{resize:vertical;min-height:52px}
 .shotamt{display:flex;align-items:center;gap:5px;flex:none}
 .shotamt input{width:72px;text-align:right;font-size:13px;padding:7px 9px;border-radius:10px}
 .shotamt span{font-family:var(--label);font-size:11.5px;color:var(--on-surface-faint)}
-.shotmac{grid-column:1/-1;font-family:var(--label);font-size:11.5px;color:var(--on-surface-dim)}
+.shotmac{grid-column:1/-1;display:flex;align-items:center;gap:8px;
+  font-family:var(--label);font-size:11.5px;color:var(--on-surface-dim)}
+.shotmac>span:first-child{min-width:0}
+.shotname.tap{cursor:pointer}
+.shotname.tap:hover{color:var(--accent-2)}
+/* a drawn chevron, because a unicode one at this size is a speck you can't read
+   as an affordance — and the affordance is the whole point of the row */
+.shotcar{display:inline-block;width:11px;height:11px;margin-left:7px;vertical-align:-1px;
+  color:var(--on-surface-faint);transition:transform .15s}
+.shotcar.up{transform:rotate(180deg)}
+.shotcar svg{display:block;width:11px;height:11px;fill:none;stroke:currentColor;
+  stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.shotname.tap:hover .shotcar{color:var(--accent-2)}
+/* how much to trust the record behind the row — scan the column, check the reds */
+.shotconf{margin-left:auto;flex:none;font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;
+  padding:2px 7px;border-radius:7px}
+.shotconf.high{color:var(--accent-2);background:var(--surface-2)}
+.shotconf.medium{color:var(--accent);background:var(--accent-wash)}
+.shotconf.low{color:var(--negative);background:var(--negative-wash)}
+/* the other records the search turned up, for when the pick is wrong */
+.shotalts{grid-column:1/-1;display:flex;flex-direction:column;gap:4px;margin:9px 0 3px}
+.shotalt{display:block;width:100%;text-align:left;background:var(--surface-2);
+  border-radius:12px;padding:9px 11px}
+.shotalt:hover{background:var(--accent-wash)}
+.shotalt.on{background:var(--accent-wash);box-shadow:inset 0 0 0 1.5px var(--accent)}
+.shotaltn{display:block;font-size:12.5px;color:var(--on-surface);line-height:1.3;overflow-wrap:anywhere}
+.shotaltn em{font-style:normal;color:var(--on-surface-faint)}
+.shotaltm{display:block;font-family:var(--label);font-size:10.5px;color:var(--on-surface-faint);margin-top:3px}
 .shottot{display:flex;justify-content:space-between;align-items:baseline;gap:10px;
   margin-top:12px;padding-top:11px;border-top:1px solid var(--divider);font-family:var(--label)}
 .shottot>:first-child{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--on-surface-faint)}
@@ -2719,6 +2746,7 @@ async function runFoodDbSearch(){
 // numbers came from.
 var photoDraft=null;   // null | {busy,step,error,items:[{name,grams,food}]}
 var photoRun=0;        // bumped to abandon a run that's still in flight
+var shotOpen=null;     // the draft row showing its other database candidates
 function aiKey(){return (state.settings.aiKey||'').trim();}
 // An image costs ceil(w/28) × ceil(h/28) visual tokens, so an untouched 12MP
 // photo bills about eight times a 1024px one and tells the model nothing more
@@ -2817,8 +2845,9 @@ function gramsToBase(f,g){
 // are decided in a single pass.
 var PICK_SCHEMA={type:'object',additionalProperties:false,required:['picks'],
   properties:{picks:{type:'array',items:{type:'object',additionalProperties:false,
-    required:['item','choice'],
-    properties:{item:{type:'integer'},choice:{type:'integer'}}}}}};
+    required:['item','choice','confidence'],
+    properties:{item:{type:'integer'},choice:{type:'integer'},
+      confidence:{type:'string'}}}}}};
 var PICK_PROMPT='Each block below is a food seen in a photo of a meal, followed by '
   +'numbered candidate records from a nutrition database.\n\n'
   +'For each food, pick the candidate that best matches what was on the plate. Judge '
@@ -2830,13 +2859,25 @@ var PICK_PROMPT='Each block below is a food seen in a photo of a meal, followed 
   +'lunchmeat, and a raw record is not a cooked one.\n'
   +'- Prefer a plain generic record over a restaurant or brand-name one, unless the '
   +'food plainly came from that restaurant.\n'
-  +'- Answer with -1 if none of the candidates is the right food. No match is better '
-  +'than a wrong one.';
+  +'- Always choose something. Even a mediocre match is more use than a food missing '
+  +'from the meal, because the choice is editable and a gap is invisible.\n\n'
+  +'Then rate each choice: "high" if the record plainly is this food, "medium" if it '
+  +'is the right food cooked or cut differently, "low" if you are reaching.';
+// The model is asked for high/medium/low. Anything else is read as the middle —
+// an answer that can't be understood is not a confident one.
+function normConf(v){
+  v=String(v||'').trim().toLowerCase();
+  if(v.indexOf('high')===0)return 'high';
+  if(v.indexOf('low')===0)return 'low';
+  return 'medium';
+}
+function rnd1(v){return Math.round(num(v)*10)/10;}
+function macroBrief(f,sep){
+  return Math.round(num(f.calories))+' cal'+sep+rnd1(f.protein)+'P'+sep
+    +rnd1(f.carbs)+'C'+sep+rnd1(f.fat)+'F per '+trimNum(num(f.serving))+(f.unit||'g');
+}
 function per100Line(f){
-  var r1=function(v){return Math.round(num(v)*10)/10;};
-  return f.name+(f.brand?' ('+f.brand+')':'')
-    +' — '+Math.round(num(f.calories))+' cal, '+r1(f.protein)+'P, '
-    +r1(f.carbs)+'C, '+r1(f.fat)+'F per '+trimNum(num(f.serving))+(f.unit||'g');
+  return f.name+(f.brand?' ('+f.brand+')':'')+' — '+macroBrief(f,', ');
 }
 // Only candidates the gram estimate can be applied to, for the same reason the
 // old code filtered: a record measured in "1 serving" with no weight on it
@@ -2874,7 +2915,7 @@ async function pickMatches(rows){
   var m={};
   ((JSON.parse(blk.text)||{}).picks||[]).forEach(function(p){
     var i=parseInt(p.item,10),c=parseInt(p.choice,10);
-    if(i>=0&&i<rows.length&&!isNaN(c))m[i]=c;
+    if(i>=0&&i<rows.length&&!isNaN(c))m[i]={choice:c,conf:normConf(p.confidence)};
   });
   return m;
 }
@@ -2884,7 +2925,7 @@ function photoResolve(it){
   return b===null?null:resolveFoodQty(it.food,b,1);
 }
 async function runPhotoFood(file){
-  var run=++photoRun;
+  var run=++photoRun;shotOpen=null;
   photoDraft={busy:true,step:'Reading the photo…',error:'',items:[]};
   render();
   try{
@@ -2915,11 +2956,13 @@ async function runPhotoFood(file){
       if(run!==photoRun)return;
     }else checked=true;
     var out=rows.map(function(it,i){
-      // the old top-hit behaviour is the fallback, so a failed match step costs
-      // accuracy rather than the whole draft
-      var j=(picks&&picks[i]!==undefined)?picks[i]:0;
+      var pk=picks&&picks[i];
+      // land on something whenever there is something to land on. A rough record
+      // you can see and swap beats a food quietly missing from the day, and an
+      // out-of-range answer falls back to the top hit rather than to nothing.
+      var j=(pk&&it.cands[pk.choice])?pk.choice:0;
       return {name:it.name,grams:it.grams,cands:it.cands,
-        food:(j>=0&&it.cands[j])?it.cands[j]:null};
+        food:it.cands[j]||null,conf:(it.cands.length&&pk)?pk.conf:''};
     });
     photoDraft={busy:false,error:'',items:out,checked:checked};
   }catch(e){
@@ -2969,17 +3012,31 @@ function macroLine(r){
   return Math.round(r.calories)+' cal · '+Math.round(r.protein)+'P · '
     +Math.round(r.carbs)+'C · '+Math.round(r.fat)+'F';
 }
+// One word, because the useful question isn't "how sure" but "do I need to look
+// at this one". Shown on every row so it reads as a column you can scan down.
+var CONF_LAB={high:'sure',medium:'likely',low:'unsure'};
 function shotRowHtml(it,i){
   var f=it.food,r=photoResolve(it);
+  // only when the search came back empty — every candidate kept is weighable
   if(!f)return '<div class="shotrow"><div class="shotname">'+esc(it.name)
     +'<small>nothing in the database matched this — add it by hand</small></div></div>';
-  if(gramsToBase(f,100)===null)
-    return '<div class="shotrow"><div class="shotname">'+esc(f.name)
-      +'<small>this food isn’t measured by weight, so an estimate in grams can’t be used</small></div></div>';
-  return '<div class="shotrow"><div class="shotname">'+esc(f.name)+'</div>'
+  var alts=it.cands&&it.cands.length>1,open=alts&&shotOpen===i;
+  return '<div class="shotrow">'
+    +'<div class="shotname'+(alts?' tap':'')+'"'
+      +(alts?' data-a="shotopen" data-i="'+i+'"':'')+'>'+esc(f.name)
+      +(alts?'<span class="shotcar'+(open?' up':'')+'">'
+          +'<svg viewBox="0 0 24 24"><path d="M6 9.5 12 15.5 18 9.5"/></svg></span>':'')+'</div>'
     +'<div class="shotamt"><input type="number" step="any" min="0" inputmode="decimal" '
       +'data-a="photoamt" data-i="'+i+'" value="'+esc(it.grams)+'"><span>g</span></div>'
-    +'<div class="shotmac" id="shotmac'+i+'">'+(r?macroLine(r):'—')+'</div></div>';
+    +'<div class="shotmac"><span id="shotmac'+i+'">'+(r?macroLine(r):'—')+'</span>'
+      +(it.conf?'<span class="shotconf '+it.conf+'">'+CONF_LAB[it.conf]+'</span>':'')+'</div>'
+    +(open?'<div class="shotalts">'+it.cands.map(function(c,j){
+        return '<button type="button" class="shotalt'+(c===f?' on':'')+'" '
+          +'data-a="shotpick" data-i="'+i+'" data-j="'+j+'">'
+          +'<span class="shotaltn">'+esc(c.name)+(c.brand?' <em>'+esc(c.brand)+'</em>':'')+'</span>'
+          +'<span class="shotaltm">'+macroBrief(c,' · ')+'</span></button>';
+      }).join('')+'</div>':'')
+    +'</div>';
 }
 function photoDraftHtml(){
   if(photoDraft.busy)
@@ -4236,6 +4293,17 @@ app.addEventListener('click',function(e){
   else if(a==='closefoodadd'){foodAddOpen=false;pendingFood=null;resetFoodDb();render();}
   else if(a==='foodadd'){addFood();}
   else if(a==='scanbarcode'){openScanner();}
+  else if(a==='shotopen'){
+    var so=parseInt(t.dataset.i,10);
+    shotOpen=(shotOpen===so?null:so);render();
+  }
+  else if(a==='shotpick'){
+    var pi=parseInt(t.dataset.i,10),pj=parseInt(t.dataset.j,10);
+    var pit=photoDraft&&photoDraft.items[pi];
+    // your choice, so the model's rating of its own choice no longer applies
+    if(pit&&pit.cands[pj]){pit.food=pit.cands[pj];pit.conf='';}
+    shotOpen=null;render();
+  }
   else if(a==='photoclose'){
     photoRun++;photoDraft=null;
     // you came here from the Add menu, so backing out goes there rather than
