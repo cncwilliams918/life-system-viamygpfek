@@ -20,7 +20,7 @@
 // this is the real fallback: fetch the version marker with cache explicitly disabled
 // (which IS reliably honored), and self-reload once if this page is stale.
 (function(){
-  var PAGE_VERSION='2026-11-29T19:39:48Z';
+  var PAGE_VERSION='2026-11-29T19:41:34Z';
   try{
     if(sessionStorage.getItem('lifesys_reloaded_for')===PAGE_VERSION)return;
     fetch('version.txt',{cache:'no-store'}).then(function(r){return r.text();}).then(function(v){
@@ -603,12 +603,14 @@ textarea{resize:vertical;min-height:52px}
 .shotcar svg{display:block;width:11px;height:11px;fill:none;stroke:currentColor;
   stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
 .shotname.tap:hover .shotcar{color:var(--accent-2)}
-/* how much to trust the record behind the row — scan the column, check the reds */
-.shotconf{margin-left:auto;flex:none;font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;
-  padding:2px 7px;border-radius:7px}
-.shotconf.high{color:var(--accent-2);background:var(--surface-2)}
-.shotconf.medium{color:var(--accent);background:var(--accent-wash)}
-.shotconf.low{color:var(--negative);background:var(--negative-wash)}
+/* how much to trust the record behind the row — scan the column, check the reds.
+   Lit from the top left like everything else on the board, so it sits as a small
+   bead on the card rather than a flat sticker */
+.shotconf{margin-left:auto;flex:none;width:9px;height:9px;border-radius:50%;
+  box-shadow:inset .5px .5px 1.2px rgba(255,255,255,.5),inset -.5px -.5px 1.2px rgba(0,0,0,.16)}
+.shotconf.high{background:var(--accent-2)}
+.shotconf.medium{background:var(--accent)}
+.shotconf.low{background:var(--negative)}
 /* the other records the search turned up, for when the pick is wrong */
 .shotalts{grid-column:1/-1;display:flex;flex-direction:column;gap:4px;margin:9px 0 3px}
 .shotalt{display:block;width:100%;text-align:left;background:var(--surface-2);
@@ -3012,9 +3014,11 @@ function macroLine(r){
   return Math.round(r.calories)+' cal · '+Math.round(r.protein)+'P · '
     +Math.round(r.carbs)+'C · '+Math.round(r.fat)+'F';
 }
-// One word, because the useful question isn't "how sure" but "do I need to look
-// at this one". Shown on every row so it reads as a column you can scan down.
-var CONF_LAB={high:'sure',medium:'likely',low:'unsure'};
+// A dot, not a word: the useful question isn't "how sure" but "do I need to look
+// at this one", and a colour answers that without being read. The label stays as
+// the accessible name, since a bare coloured dot says nothing to a screen reader
+// and not much to eyes that don't separate red from green.
+var CONF_LAB={high:'a sure match',medium:'a likely match',low:'an unsure match'};
 function shotRowHtml(it,i){
   var f=it.food,r=photoResolve(it);
   // only when the search came back empty — every candidate kept is weighable
@@ -3029,7 +3033,8 @@ function shotRowHtml(it,i){
     +'<div class="shotamt"><input type="number" step="any" min="0" inputmode="decimal" '
       +'data-a="photoamt" data-i="'+i+'" value="'+esc(it.grams)+'"><span>g</span></div>'
     +'<div class="shotmac"><span id="shotmac'+i+'">'+(r?macroLine(r):'—')+'</span>'
-      +(it.conf?'<span class="shotconf '+it.conf+'">'+CONF_LAB[it.conf]+'</span>':'')+'</div>'
+      +(it.conf?'<span class="shotconf '+it.conf+'" role="img" aria-label="'
+          +CONF_LAB[it.conf]+'" title="'+CONF_LAB[it.conf]+'"></span>':'')+'</div>'
     +(open?'<div class="shotalts">'+it.cands.map(function(c,j){
         return '<button type="button" class="shotalt'+(c===f?' on':'')+'" '
           +'data-a="shotpick" data-i="'+i+'" data-j="'+j+'">'
