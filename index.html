@@ -20,7 +20,7 @@
 // this is the real fallback: fetch the version marker with cache explicitly disabled
 // (which IS reliably honored), and self-reload once if this page is stale.
 (function(){
-  var PAGE_VERSION='2026-11-29T22:14:02Z';
+  var PAGE_VERSION='2026-11-29T22:59:49Z';
   try{
     if(sessionStorage.getItem('lifesys_reloaded_for')===PAGE_VERSION)return;
     fetch('version.txt',{cache:'no-store'}).then(function(r){return r.text();}).then(function(v){
@@ -2478,6 +2478,31 @@ function foodDetailHtml(){
       ?'<button type="button" class="blockaddbtn spaced danger" data-a="fooddel" data-id="'+f.id+'">Delete this food</button>'
       :'<div class="gcheck" style="padding:0 2px">Logging this saves it to your foods so it shows up next time.</div>');
 }
+// 4/4/9 is the only arithmetic tying a food's own four numbers together, and
+// the goal editor already leans on it for exactly this reason. A food wants the
+// same check: a label copied across one field at a time is precisely where the
+// numbers come apart, because every macro can match the packet while the
+// calorie line still belongs to whatever was in the box before it.
+//
+// Fiber is the one honest disagreement — US labels count it anywhere between 0
+// and 4 calories a gram depending on the kind — so this allows a band rather
+// than a figure, and only speaks up outside it. Below the band it says the food
+// is cheaper than its own macros; above it, dearer.
+function foodCheckHtml(f){
+  var p=num(f.protein),c=num(f.carbs),ft=num(f.fat),cal=num(f.calories);
+  // all-zero macros is a food you chose to track by calories alone, not an error
+  if(!(cal>0)||!(p>0||c>0||ft>0))return '';
+  var fib=Math.min(c,num((f.micros||{}).fiber));
+  var hi=p*4+c*4+ft*9,lo=hi-fib*4;
+  var edge=cal<lo?lo:(cal>hi?hi:cal);
+  var diff=cal-edge;
+  // a tenth is loose enough for label rounding and Atwater's food-specific
+  // factors; the floor keeps a 20-calorie food from tripping over 2 calories
+  if(Math.abs(diff)<=Math.max(edge*0.1,12))return '';
+  return '<div class="gcheck off">Its macros come to <b>'+Math.round(edge)+' cal</b>, '
+    +'but <b>'+Math.round(cal)+'</b> is recorded — '+(diff>0?'+':'')+Math.round(diff)
+    +' out. One of the two is wrong; check it against the packet.</div>';
+}
 // The label, read-only, sitting straight on the page rather than boxed up —
 // it's reference material, not something to fiddle with.
 function nutritionHtml(f){
@@ -2505,6 +2530,9 @@ function nutritionHtml(f){
     ?'<div class="nutnote">'+known+' micronutrient'+(known===1?'':'s')+' on record for this food.</div>'
     :'<div class="nutnote">No micronutrient data — '+(isDbFood(f)?'the source didn’t carry any for this entry.':'foods entered by hand only hold what you typed.')+'</div>';
   return '<div class="ph"><h3>Nutrition</h3><span class="nutper">per '+esc(fmtQty(num(f.serving),f.unit))+'</span></div>'
+    // above the figures, not below them: if the numbers disagree with each
+    // other that is the first thing to know about them
+    +foodCheckHtml(f)
     +'<div class="nutlist">'+body+'</div>'+note;
 }
 // Every path from a search hit into your library goes through here. Listing
