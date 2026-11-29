@@ -20,7 +20,7 @@
 // this is the real fallback: fetch the version marker with cache explicitly disabled
 // (which IS reliably honored), and self-reload once if this page is stale.
 (function(){
-  var PAGE_VERSION='2026-11-29T19:15:23Z';
+  var PAGE_VERSION='2026-11-29T19:27:31Z';
   try{
     if(sessionStorage.getItem('lifesys_reloaded_for')===PAGE_VERSION)return;
     fetch('version.txt',{cache:'no-store'}).then(function(r){return r.text();}).then(function(v){
@@ -2796,15 +2796,80 @@ function gramsToBase(f,g){
   var c=convertUnit(g,'g',u,f.gPerMl);
   return (c===null||c===undefined||isNaN(c))?null:c;
 }
-// Prefer a hit that can be read in grams. A record measured in "1 serving" with
-// no weight on it can't take a gram estimate, and quietly treating 150 g as 150
-// servings is the worst failure available here.
-function gramHit(hits){
-  for(var i=0;i<hits.length;i++){
+// ── Choosing which database record a food actually is ────────────────────────
+// Ranking the search by data type and taking the top hit is not good enough.
+// It read two buns as "McDONALD'S, Hamburger" — a whole burger, beef patty
+// included — and grilled chicken breast as sliced deli lunchmeat, which on its
+// own cost 25g of protein. Both were SR Legacy records, so the type ranking did
+// exactly what it was built to do and still picked the wrong food: the order
+// inside a tier is the database's own text relevance, and nothing about it can
+// tell a component from the dish it belongs to.
+//
+// So the names get read before one is chosen. It's a second request, but a
+// text-only one — no image, which is where the money goes — and all the foods
+// are decided in a single pass.
+var PICK_SCHEMA={type:'object',additionalProperties:false,required:['picks'],
+  properties:{picks:{type:'array',items:{type:'object',additionalProperties:false,
+    required:['item','choice'],
+    properties:{item:{type:'integer'},choice:{type:'integer'}}}}}};
+var PICK_PROMPT='Each block below is a food seen in a photo of a meal, followed by '
+  +'numbered candidate records from a nutrition database.\n\n'
+  +'For each food, pick the candidate that best matches what was on the plate. Judge '
+  +'on the name, and on whether the macros are plausible for that food.\n\n'
+  +'Rules:\n'
+  +'- A record for a whole assembled dish is wrong when the food is one part of it. '
+  +'A bun is not a hamburger.\n'
+  +'- Match how it was cooked and cured. Grilled chicken breast is not sliced '
+  +'lunchmeat, and a raw record is not a cooked one.\n'
+  +'- Prefer a plain generic record over a restaurant or brand-name one, unless the '
+  +'food plainly came from that restaurant.\n'
+  +'- Answer with -1 if none of the candidates is the right food. No match is better '
+  +'than a wrong one.';
+function per100Line(f){
+  var r1=function(v){return Math.round(num(v)*10)/10;};
+  return f.name+(f.brand?' ('+f.brand+')':'')
+    +' — '+Math.round(num(f.calories))+' cal, '+r1(f.protein)+'P, '
+    +r1(f.carbs)+'C, '+r1(f.fat)+'F per '+trimNum(num(f.serving))+(f.unit||'g');
+}
+// Only candidates the gram estimate can be applied to, for the same reason the
+// old code filtered: a record measured in "1 serving" with no weight on it
+// can't take one, and reading 150 g as 150 servings is the worst failure here.
+function weighableHits(hits){
+  var out=[];
+  for(var i=0;i<hits.length&&out.length<10;i++){
     var f=foodFromHit(hits[i]);
-    if(gramsToBase(f,100)!==null)return f;
+    if(gramsToBase(f,100)!==null)out.push(f);
   }
-  return hits.length?foodFromHit(hits[0]):null;
+  return out;
+}
+async function pickMatches(rows){
+  var blocks=rows.map(function(it,i){
+    return '['+i+'] '+it.name+'\n'+it.cands.map(function(f,j){
+      return '  '+j+'. '+per100Line(f);
+    }).join('\n');
+  }).join('\n\n');
+  var r=await fetch('https://api.anthropic.com/v1/messages',{
+    method:'POST',
+    headers:{'content-type':'application/json','x-api-key':aiKey(),
+      'anthropic-version':'2026-10-21',
+      'anthropic-dangerous-direct-browser-access':'true'},
+    body:JSON.stringify({model:'claude-opus-5-5',max_tokens:2000,
+      output_config:{format:{type:'json_schema',schema:PICK_SCHEMA}},
+      messages:[{role:'user',content:[{type:'text',text:PICK_PROMPT+'\n\n'+blocks}]}]})
+  });
+  if(!r.ok)throw new Error('match step failed ('+r.status+')');
+  var data=await r.json();
+  if(data.stop_reason==='refusal')throw new Error('match step declined');
+  var blk=(data.content||[]).filter(function(b){return b.type==='text';})[0];
+  if(!blk)throw new Error('match step returned nothing');
+  // keyed by the item index it names, not by position — a reordered or short
+  // answer shouldn't silently shift every food onto the wrong candidate list
+  var m={};
+  ((JSON.parse(blk.text)||{}).picks||[]).forEach(function(p){
+    var i=parseInt(p.item,10),c=parseInt(p.choice,10);
+    if(i>=0&&i<rows.length&&!isNaN(c))m[i]=c;
+  });
+  return m;
 }
 function photoResolve(it){
   if(!it||!it.food||!(num(it.grams)>0))return null;
@@ -2826,15 +2891,30 @@ async function runPhotoFood(file){
     }
     // one database search per food — the macros are the database's; only the
     // amount came out of the picture
-    var out=[];
+    var rows=[];
     for(var i=0;i<items.length;i++){
       photoDraft.step='Looking up '+items[i].name+'…';render();
       var hits=[];
       try{hits=await searchFoodDatabase(items[i].name);}catch(e){}
       if(run!==photoRun)return;
-      out.push({name:items[i].name,grams:Math.round(num(items[i].grams)),food:gramHit(hits)});
+      rows.push({name:items[i].name,grams:Math.round(num(items[i].grams)),
+        cands:weighableHits(hits)});
     }
-    photoDraft={busy:false,error:'',items:out};
+    // then read the candidate names before settling on one
+    var picks=null,checked=false;
+    if(rows.some(function(r){return r.cands.length>1;})){
+      photoDraft.step='Checking the matches…';render();
+      try{picks=await pickMatches(rows);checked=true;}catch(e){}
+      if(run!==photoRun)return;
+    }else checked=true;
+    var out=rows.map(function(it,i){
+      // the old top-hit behaviour is the fallback, so a failed match step costs
+      // accuracy rather than the whole draft
+      var j=(picks&&picks[i]!==undefined)?picks[i]:0;
+      return {name:it.name,grams:it.grams,cands:it.cands,
+        food:(j>=0&&it.cands[j])?it.cands[j]:null};
+    });
+    photoDraft={busy:false,error:'',items:out,checked:checked};
   }catch(e){
     if(run!==photoRun)return;
     photoDraft={busy:false,error:e.message||'That did not work.',items:[]};
@@ -2908,6 +2988,9 @@ function photoDraftHtml(){
     +'<div class="shottot"><span>Total</span><span id="shottot">'+macroLine(t)+'</span></div>'
     +'<div class="gcheck">The amounts are a guess from the picture — correct them against what '
     +'you actually ate. The macros behind them come from the food database, not the photo.</div>'
+    +(photoDraft.checked?''
+      :'<div class="gcheck off">The matching step didn’t run, so each food took the database’s '
+       +'top result. Check the names above — a wrong record is a wrong macro.</div>')
     +'<button type="button" class="blockaddbtn primary spaced" id="shotlog" data-a="photolog"'
       +(ok.length?'':' disabled')+'>'+PLUS_ICON+'<span id="shotn">Log '+ok.length+' food'
       +(ok.length===1?'':'s')+'</span></button>'
