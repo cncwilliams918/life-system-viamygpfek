@@ -20,7 +20,7 @@
 // this is the real fallback: fetch the version marker with cache explicitly disabled
 // (which IS reliably honored), and self-reload once if this page is stale.
 (function(){
-  var PAGE_VERSION='2026-11-29T19:11:38Z';
+  var PAGE_VERSION='2026-11-29T19:15:23Z';
   try{
     if(sessionStorage.getItem('lifesys_reloaded_for')===PAGE_VERSION)return;
     fetch('version.txt',{cache:'no-store'}).then(function(r){return r.text();}).then(function(v){
@@ -2734,7 +2734,8 @@ function shrinkImage(file,maxEdge){
       try{res(c.toDataURL('image/jpeg',0.82).split(',')[1]);}
       catch(e){rej(new Error('Could not read that image.'));}
     };
-    img.onerror=function(){URL.revokeObjectURL(url);rej(new Error('Could not read that image.'));};
+    img.onerror=function(){URL.revokeObjectURL(url);
+      rej(new Error('This browser couldn’t open that image — try a JPEG or PNG.'));};
     img.src=url;
   });
 }
@@ -2858,7 +2859,8 @@ function pickPhotoFile(){
   // can't pull the input out from under the file dialog
   var inp=document.createElement('input');
   inp.type='file';inp.accept='image/*';
-  inp.setAttribute('capture','environment');   // the back camera, on a phone
+  // deliberately no `capture` attribute: it would force the camera and hide the
+  // photo library, and plenty of plates get photographed before you log them
   inp.style.display='none';
   document.body.appendChild(inp);
   inp.onchange=function(){
