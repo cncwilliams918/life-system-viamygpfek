@@ -20,7 +20,7 @@
 // this is the real fallback: fetch the version marker with cache explicitly disabled
 // (which IS reliably honored), and self-reload once if this page is stale.
 (function(){
-  var PAGE_VERSION='2026-11-29T22:59:49Z';
+  var PAGE_VERSION='2026-11-29T23:07:13Z';
   try{
     if(sessionStorage.getItem('lifesys_reloaded_for')===PAGE_VERSION)return;
     fetch('version.txt',{cache:'no-store'}).then(function(r){return r.text();}).then(function(v){
@@ -687,6 +687,13 @@ textarea{resize:vertical;min-height:52px}
 .aictl button{flex:none;width:auto;font-family:var(--label);font-size:11px;padding:7px 12px;
   border-radius:10px;background:var(--surface-2);color:var(--on-surface-dim)}
 .aictl button:hover{background:var(--accent-wash)}
+.shotweigh{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:9px}
+.shotweigh label{display:flex;align-items:center;gap:7px;font-family:var(--label);
+  font-size:12px;color:var(--on-surface-dim)}
+.shotweigh input{width:76px;text-align:right;font-size:13px;padding:6px 9px;border-radius:10px}
+.shotweigh span{font-family:var(--label);font-size:11.5px;color:var(--on-surface-faint)}
+.shotweigh small{flex-basis:100%;font-family:var(--label);font-size:11px;color:var(--on-surface-faint)}
+.shotodd{font-family:var(--label);font-size:11.5px;color:var(--negative);margin-top:7px;line-height:1.5}
 .shotmiss{font-family:var(--label);font-size:11.5px;color:var(--negative);margin-top:7px;line-height:1.5}
 .shotmiss:empty{display:none}
 /* two up, like the stat tiles on the brand board */
@@ -2871,6 +2878,13 @@ function shrinkImage(file,maxEdge){
 // Generic names, because they have to survive a database search: "chicken
 // breast, grilled" finds something, "Tuesday's chicken" does not.
 var PHOTO_PROMPT='Identify every distinct food in this photo of a meal.\n\n'
+  +'First decide what the whole lot weighs, then divide that weight between the '
+  +'foods. Judging each food on its own is how a 200 g bowl comes back as 350 g '
+  +'of food: nothing stops the parts outweighing the dish.\n\n'
+  +'Use what is in the frame for scale — a fork is about 19 cm, a dinner plate '
+  +'about 27 cm, a cereal bowl holds 400 g filled to the brim. A packed bowl is '
+  +'usually 200–350 g of food; a full dinner plate 350–600 g. Weigh the dish '
+  +'against those before you commit to a number.\n\n'
   +'For each one give:\n'
   +'- query: two or three plain words to look the food up by, the way a nutrition '
   +'database files it — "french fries", "chicken breast", "hamburger bun". No '
@@ -2880,14 +2894,25 @@ var PHOTO_PROMPT='Identify every distinct food in this photo of a meal.\n\n'
   +'baked from frozen", "chicken breast, grilled". Not a brand, and not a dish name '
   +'like "chicken dinner".\n'
   +'- grams: your best estimate of the edible weight on the plate.\n\n'
-  +'Break composite dishes into their main ingredients. Include cooking oil or '
-  +'butter if the food looks cooked in it — it is easy to miss and it is a lot of '
-  +'calories. Leave out drinks unless they are clearly caloric. If you cannot '
-  +'tell what something is, leave it out rather than guess.';
+  +'Break composite dishes into their main ingredients. Leave out drinks unless '
+  +'they are clearly caloric. If you cannot tell what something is, leave it out '
+  +'rather than guess.\n\n'
+  +'Add cooking oil or butter only where you can actually see it — fat pooled in '
+  +'the pan, a sheen across the food, a pat still melting. Do not add it because '
+  +'a food is the sort of thing that is usually fried; a frozen or microwaved '
+  +'meal has none to add, and inventing a tablespoon of butter is 100 calories '
+  +'that were never there.';
 // Structured outputs reject numeric bounds, so nothing here stops a nonsense
 // gram figure — that gets caught on the way in instead.
-var PHOTO_SCHEMA={type:'object',additionalProperties:false,required:['items'],
-  properties:{items:{type:'array',items:{type:'object',additionalProperties:false,
+// total_grams is first on purpose. Structured output is generated in schema
+// order, so naming the field before `items` is what makes the model settle the
+// weight of the meal before it starts dividing it up — there is no scratchpad
+// to think in otherwise. It is also kept, not discarded: when the parts end up
+// disagreeing with the total the model itself gave, that disagreement is the
+// best evidence available that the estimate is not to be trusted.
+var PHOTO_SCHEMA={type:'object',additionalProperties:false,required:['total_grams','items'],
+  properties:{total_grams:{type:'number'},
+    items:{type:'array',items:{type:'object',additionalProperties:false,
     required:['query','name','grams'],
     properties:{query:{type:'string'},name:{type:'string'},grams:{type:'number'}}}}}};
 async function askVision(b64){
@@ -2917,9 +2942,10 @@ async function askVision(b64){
   if(data.stop_reason==='refusal')throw new Error('The model declined to read that image.');
   var blk=(data.content||[]).filter(function(b){return b.type==='text';})[0];
   if(!blk)throw new Error('No answer came back for that photo.');
-  var items=(JSON.parse(blk.text)||{}).items||[];
-  return items.filter(function(it){
-    return it&&it.query&&it.name&&num(it.grams)>0&&num(it.grams)<5000;});
+  var got=JSON.parse(blk.text)||{};
+  return {total:num(got.total_grams),
+    items:(got.items||[]).filter(function(it){
+      return it&&it.query&&it.name&&num(it.grams)>0&&num(it.grams)<5000;})};
 }
 // The model answers in grams. A food record may be written per ml, or per item
 // with no weight on it at all, so the figure has to be converted into whatever
@@ -3096,7 +3122,7 @@ async function runPhotoFood(src){
   try{
     var b64=(typeof src==='string')?src:await shrinkImage(src,PHOTO_EDGE);
     if(run!==photoRun)return;
-    var items=await askVision(b64);
+    var seen=await askVision(b64),items=seen.items;
     aiUse().photos++;save();
     if(run!==photoRun)return;
     if(!items.length){
@@ -3130,7 +3156,13 @@ async function runPhotoFood(src){
       return {name:it.name,grams:it.grams,cands:it.cands,
         food:it.cands[j]||null,conf:(it.cands.length&&pk)?pk.conf:''};
     });
-    photoDraft={busy:false,error:'',items:out,checked:checked};
+    // base is what the weight box scales from. Rescaling off the live amounts
+    // would compound every keystroke — typing "204" would pass through 2 and 20
+    // on the way, and rounding at 2 g destroys the proportions before the 4
+    // arrives.
+    photoDraft={busy:false,error:'',items:out,checked:checked,
+      said:seen.total,read:out.reduce(function(a,it){return a+num(it.grams);},0),
+      base:out.map(function(it){return num(it.grams);})};
   }catch(e){
     if(run!==photoRun)return;
     photoDraft={busy:false,error:e.message||'That did not work.',items:[]};
@@ -3368,6 +3400,7 @@ function photoDraftHtml(){
   return '<div class="fincard"><h3>From your photo</h3>'
     +'<div class="shotlist">'+photoDraft.items.map(shotRowHtml).join('')+'</div>'
     +'<div class="shottot"><span>Total</span><span id="shottot">'+macroLine(t)+'</span></div>'
+    +shotWeighHtml()
     +'<div class="shotmiss" id="shotmiss">'+missText(photoDraft.items.length-ok.length)+'</div>'
     +'<div class="gcheck">The amounts are a guess from the picture — correct them against what '
     +'you actually ate. The macros behind them come from the food database, not the photo.</div>'
@@ -3378,6 +3411,51 @@ function photoDraftHtml(){
       +(ok.length?'':' disabled')+'>'+PLUS_ICON+'<span id="shotn">Log '+ok.length+' food'
       +(ok.length===1?'':'s')+'</span></button>'
     +'<button type="button" class="blockaddbtn" data-a="photoclose">Discard</button></div>';
+}
+function shotGrams(){
+  return (photoDraft&&photoDraft.items||[]).reduce(function(a,it){return a+num(it.grams);},0);
+}
+// How much food the photo was read as holding — the number that was doing all
+// the damage while nobody could see it. A bowl read as 343 g when the packet
+// says 204 g is wrong by two thirds before a single food is looked up, and
+// until now the only clue was six separate amounts that each looked plausible.
+//
+// So it is shown, and it is the handle: overwrite it and every amount above
+// moves with it. One figure off a packet beats correcting six by eye.
+function shotWeighHtml(){
+  var g=shotGrams(),said=num(photoDraft.said);
+  // the model's own two answers, disagreeing. It named a weight for the meal
+  // before it divided the meal up, so when the parts miss that figure badly it
+  // is evidence about the estimate that nothing else here can give.
+  // stated against the reading it came with, not against the live amounts —
+  // this is a fact about what the model did, and correcting the weight yourself
+  // doesn't make it untrue or turn the proportions into measurements
+  var read=num(photoDraft.read);
+  var odd=said>0&&read>0&&Math.abs(read-said)>said*0.25
+    ?'<div class="shotodd">It put the whole meal at about '+Math.round(said)
+      +' g, then listed '+Math.round(read)+' g of food. The amounts are rough — '
+      +'weigh it if you can.</div>'
+    :'';
+  return '<div class="shotweigh"><label>Whole thing weighed'
+    +'<input type="number" step="any" min="0" inputmode="decimal" data-a="shotweigh" '
+      +'id="shotweighin" value="'+esc(trimNum(Math.round(g*10)/10))+'"><span>g</span></label>'
+    +'<small>Change it and every amount above scales to match.</small></div>'+odd;
+}
+// Small amounts keep a decimal: scaling a 343 g read down to 204 g turns an 8 g
+// knob of butter into 4.8, and rounding that to 5 is fine while rounding a 0.6 g
+// pinch to 1 is not.
+function shotRound(v){return v<10?Math.round(v*10)/10:Math.round(v);}
+function applyShotWeight(want){
+  var base=(photoDraft&&photoDraft.base)||[];
+  var sum=base.reduce(function(a,b){return a+num(b);},0);
+  if(!(want>0)||!(sum>0))return;
+  var k=want/sum;
+  photoDraft.items.forEach(function(it,i){
+    it.grams=shotRound(num(base[i])*k);
+    var el=document.querySelector('[data-a="photoamt"][data-i="'+i+'"]');
+    if(el)el.value=it.grams;
+  });
+  paintShotMacros();
 }
 // The figures follow the amounts without rebuilding the inputs — a render would
 // take the focus out of the box being typed in.
@@ -3395,6 +3473,8 @@ function paintShotMacros(){
   var lbl=document.getElementById('shotn');
   if(lbl)lbl.textContent='Log '+n+' food'+(n===1?'':'s');
   var btn=document.getElementById('shotlog');if(btn)btn.disabled=!n;
+  var wi=document.getElementById('shotweighin');
+  if(wi&&document.activeElement!==wi)wi.value=trimNum(Math.round(shotGrams()*10)/10);
 }
 function logPhotoDraft(){
   var gid=uid(),any=false;
@@ -4697,10 +4777,13 @@ app.addEventListener('input',function(e){var t=e.target,a=t.dataset&&t.dataset.a
     save();paintAiMeter();return;   // a render would drop focus mid-type
   }
   if(a==='photoamt'){
-    var pit=photoDraft&&photoDraft.items[parseInt(t.dataset.i,10)];
-    if(pit){pit.grams=t.value;paintShotMacros();}
+    var pi=parseInt(t.dataset.i,10),pit=photoDraft&&photoDraft.items[pi];
+    // a hand-corrected amount becomes the new thing to scale from, so using the
+    // weight box afterwards doesn't quietly undo the correction
+    if(pit){pit.grams=t.value;if(photoDraft.base)photoDraft.base[pi]=num(t.value);paintShotMacros();}
     return;
   }
+  if(a==='shotweigh'){if(photoDraft)applyShotWeight(num(t.value));return;}
   if(a==='calctarget'){
     calcTargets[t.dataset.k]=t.value===''?'':parseFloat(t.value);
     calcMode='';refreshCalc();return;
