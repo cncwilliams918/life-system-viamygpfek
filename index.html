@@ -20,7 +20,7 @@
 // this is the real fallback: fetch the version marker with cache explicitly disabled
 // (which IS reliably honored), and self-reload once if this page is stale.
 (function(){
-  var PAGE_VERSION='2026-11-29T18:25:18Z';
+  var PAGE_VERSION='2026-11-29T19:11:38Z';
   try{
     if(sessionStorage.getItem('lifesys_reloaded_for')===PAGE_VERSION)return;
     fetch('version.txt',{cache:'no-store'}).then(function(r){return r.text();}).then(function(v){
@@ -1824,6 +1824,7 @@ function logTotals(rows){
 // back to landing on today
 function closeDayAdd(){
   dayAddOpen=false;addTarget=todayStr();openItem=null;
+  photoRun++;photoDraft=null;
   pickDetail=null;draftFood=null;
   foodAddOpen=false;mealAddOpen=false;pendingFood=null;resetFoodDb();
 }
@@ -2135,6 +2136,7 @@ function buildAdd(){
   return '<div class="hrow"><h1>Add</h1></div>'
     +'<div class="addmenu">'
     +menuTile('addfood',ICON_FOOD,'Food','Search, scan, or pick from your recents')
+    +menuTile('addphoto',ICON_CAMERA,'Photo','Read a plate and estimate the amounts')
     +menuTile('addmeals',ICON_MEAL,'Meals','Log or build a group of foods')
     +menuTile('addweight',ICON_SCALE,'Weight','Today’s weigh-in')
     +'</div>';
@@ -2282,8 +2284,7 @@ function foodPickerHtml(){
     +'<a class="keylink" href="https://fdc.nal.usda.gov/api-key-signup/" target="_blank" rel="noopener">free USDA key</a> in Settings.</div>';
   return '<div class="searchrow">'
     +'<input data-a="foodq" placeholder="Search foods…" value="'+esc(foodQuery)+'">'
-    +'<button type="button" class="scanbtn2" data-a="scanbarcode" aria-label="Scan a barcode"><svg viewBox="0 0 24 24">'+ICON_SCAN+'</svg></button>'
-    +'<button type="button" class="scanbtn2" data-a="photofood" aria-label="Read a photo of your food"><svg viewBox="0 0 24 24">'+ICON_CAMERA+'</svg></button></div>'
+    +'<button type="button" class="scanbtn2" data-a="scanbarcode" aria-label="Scan a barcode"><svg viewBox="0 0 24 24">'+ICON_SCAN+'</svg></button></div>'
     +note
     +'<div id="localfoods">'+localFoodsHtml()+'</div>'
     +'<div id="dbresults">'+dbResultsHtml()+'</div>'
@@ -2839,11 +2840,19 @@ async function runPhotoFood(file){
   }
   render();
 }
+// The draft shows inside the day-add overlay, so a photo started from the Add
+// menu has to open that overlay before the draft has anywhere to appear.
+function photoEnterDayAdd(){
+  if(dayAddOpen)return;
+  viewDate=todayStr();addTarget=todayStr();
+  dayAddOpen=true;dayAddFrom='add';pickerFor='log';openItem=null;page='log';
+}
 function pickPhotoFile(){
   if(!aiKey()){
+    photoEnterDayAdd();
     photoDraft={busy:false,items:[],
       error:'Reading photos needs an Anthropic API key — add one in Settings.'};
-    render();return;
+    window.scrollTo(0,0);render();return;
   }
   // built on the spot rather than left in the markup, so a render mid-upload
   // can't pull the input out from under the file dialog
@@ -2855,7 +2864,9 @@ function pickPhotoFile(){
   inp.onchange=function(){
     var f=inp.files&&inp.files[0];
     if(inp.parentNode)inp.parentNode.removeChild(inp);
-    if(f)runPhotoFood(f);
+    if(!f)return;                 // backing out of the file dialog changes nothing
+    photoEnterDayAdd();window.scrollTo(0,0);
+    runPhotoFood(f);
   };
   inp.click();
 }
@@ -2883,7 +2894,7 @@ function photoDraftHtml(){
   if(photoDraft.error)
     return '<div class="fincard"><h3>Photo</h3>'
       +'<div class="gcheck off">'+esc(photoDraft.error)+'</div>'
-      +'<button type="button" class="blockaddbtn spaced" data-a="photoclose">Back to search</button></div>';
+      +'<button type="button" class="blockaddbtn spaced" data-a="photoclose">Back</button></div>';
   var ok=photoDraft.items.filter(photoResolve);
   var t={calories:0,protein:0,carbs:0,fat:0};
   // add up the figures printed above it, not their unrounded originals, so the
@@ -2936,9 +2947,12 @@ function logPhotoDraft(){
   photoRun++;photoDraft=null;
   if(any){
     syncMacros(addTarget);
-    if(addTarget===todayStr())bumpBars=true;else closeDayAdd();
+    // A photo logs a whole plate in one go, so it closes out to the day's sheet
+    // to show it landing — unlike logging foods one at a time, where you stay in
+    // the picker because there's probably another one coming.
+    viewDate=addTarget;closeDayAdd();page='log';bumpBars=true;
   }
-  save();render();
+  window.scrollTo(0,0);save();render();
 }
 // A scan is a decision, not a browse: you held a physical thing up to the
 // camera. So it lands on that food's page ready to use, the same place tapping
@@ -3938,6 +3952,7 @@ app.addEventListener('click',function(e){
     dayAddOpen=true;dayAddFrom='add';pickerFor='log';openItem=null;page='log';
     window.scrollTo(0,0);render();return;
   }
+  if(a==='addphoto'){pickPhotoFile();return;}
   if(a==='addweight'){addView='weight';window.scrollTo(0,0);render();return;}
   if(a==='addmenu'){addView='menu';window.scrollTo(0,0);render();return;}
   // opening and leaving both clear the range, so the page always starts on the
@@ -4120,8 +4135,13 @@ app.addEventListener('click',function(e){
   else if(a==='closefoodadd'){foodAddOpen=false;pendingFood=null;resetFoodDb();render();}
   else if(a==='foodadd'){addFood();}
   else if(a==='scanbarcode'){openScanner();}
-  else if(a==='photofood'){pickPhotoFile();}
-  else if(a==='photoclose'){photoRun++;photoDraft=null;render();}
+  else if(a==='photoclose'){
+    photoRun++;photoDraft=null;
+    // you came here from the Add menu, so backing out goes there rather than
+    // dropping you into a food search you never asked for
+    if(dayAddFrom==='add'){closeDayAdd();page='add';addView='menu';}
+    window.scrollTo(0,0);render();
+  }
   else if(a==='photolog'){logPhotoDraft();}
   else if(a==='foodmode'){
     var fmd=fFood(t.dataset.id);
